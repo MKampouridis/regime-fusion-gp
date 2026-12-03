@@ -1,7 +1,7 @@
 ---
 name: runner
 description: Runs commands and reports exactly what happened, on the cheapest model - the test suite, a script, file listings, searches for where something is defined or used, the queue and logs on CERES, fetching results with rsync. Use for routine checks of more than a few steps. It changes no source files and draws no research conclusions.
-model: haiku
+model: sonnet
 effort: low
 disallowedTools: Edit, Write, NotebookEdit
 ---
