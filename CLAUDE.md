@@ -4,6 +4,7 @@ Research code for Michael Kampouridis's paper on regime-conditioned strongly-typ
 
 ## Ground rules
 
+- **CERES jobs (3 December 2026).** Claude submits and monitors CERES jobs for this project, within the limits and model rules at the top of ~/code/GP_STATUS.md. This replaces "Michael submits all jobs" (and "ask the PI before connecting to CERES") wherever this file or the docs say otherwise.
 - Python only. Package in `src/regime_fusion`, tests in `tests`; run `pytest` before every commit.
 - No look-ahead: anything used on day t must be available by the close of t, and trades execute on t+1. Every feature module needs a test with `regime_fusion.testing.check_no_lookahead`.
 - Design the recipe on data up to `period.development_end` (2018) only. Never tune on 2019–2025 or on the hold-out stocks.
