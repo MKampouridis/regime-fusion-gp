@@ -1,6 +1,6 @@
 # Plan for approval: a GP that scores stocks, and the regime question on a long history (E10)
 
-**Status: PROPOSED on 11 November 2026. Nothing here is built or run until Michael approves or changes it.**
+**Status: proposed on 11 November 2026; stage S1 approved and run (DECISIONS, 3 and 4 December 2026). Later stages wait for the gate before WRDS (DECISIONS, 4 December 2026).**
 
 Written by Claude at Michael's request after E9 ([`DECISIONS.md`](DECISIONS.md), 11 November 2026). It follows the same discipline as [`E9_PLAN.md`](E9_PLAN.md): rules fixed before any run, every variant reported, a positive control before real data.
 
