@@ -46,7 +46,9 @@ def main(argv: list[str] | None = None) -> int:
     for part, what in (("1a", "ranking stocks"), ("1b", "timing one stock")):
         sub = commands.add_parser(f"control-{part}", help=f"positive control {part.upper()}: {what} (docs/E9_PLAN.md)")
         sub.add_argument("--workers", type=int, default=3)
-        sub.add_argument("--runs", type=int, default=control.RUNS_1A if part == "1a" else control.RUNS_1B)
+        sub.add_argument("--runs", type=int, default=None if part == "1a" else control.RUNS_1B,
+                         help=None if part == "1b" else f"runs per cell (default {control.RUNS_1A}; with --check all "
+                                                         f"of the check's runs, and R takes its first R)")
         if part == "1a":
             sub.add_argument("--selection", choices=control.SELECTIONS, default="fitness",
                              help="the GP's version: the plan's first, the model chosen on held-back dates, "
@@ -59,8 +61,12 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--shard", default=None, metavar="K/N",
                              help="do only part K of N of the runs (for a job array: each run belongs to one part, "
                                   "whichever runs are already finished)")
+            sub.add_argument("--check", choices=control.CHECKS, default=None,
+                             help="the checks before WRDS (docs/E10_S1_CHECKS_PLAN.md): 'null' (nothing planted, "
+                                  "runs 20-119) or 'rare' (315 dates with a rare state); not with --long")
     sub = commands.add_parser("control-report", help="summarise the positive control and apply the plan's conditions")
     sub.add_argument("--selection", choices=control.SELECTIONS, default="fitness")
+    sub.add_argument("--check", choices=control.CHECKS, default=None, help="report a check instead")
     sub = commands.add_parser("acttrade", help="replicate ActTrade's protocol on our data (tuning, then final runs)")
     sub.add_argument("--workers", type=int, default=4)
     commands.add_parser("acttrade-report", help="summarise the ActTrade replication")
@@ -88,12 +94,20 @@ def main(argv: list[str] | None = None) -> int:
         replicate.report()
         return 0
     if args.command == "control-report":
-        control.report(args.selection)
+        if args.check is None:
+            control.report(args.selection)
+        else:
+            control.report_check(args.selection, args.check)
         return 0
     if args.command in ("control-1a", "control-1b"):
         part = args.command[-2:]
-        todo = (control.jobs_1a(args.runs, args.selection, args.plants, args.ics, args.long) if part == "1a"
-                else control.jobs_1b(args.runs))
+        if part == "1a" and args.check is not None and args.long:
+            parser.error("--check cannot be combined with --long")
+        if part == "1a" and args.check is not None:
+            todo = control.jobs_1a(args.runs, args.selection, args.plants, args.ics, check=args.check)
+        else:
+            todo = (control.jobs_1a(args.runs, args.selection, args.plants, args.ics, args.long) if part == "1a"
+                    else control.jobs_1b(args.runs))
         if part == "1a" and args.shard:
             k, n = (int(x) for x in args.shard.split("/"))
             if not 1 <= k <= n:

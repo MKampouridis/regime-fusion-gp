@@ -702,3 +702,298 @@ def test_shards_split_the_runs_without_overlap_and_do_not_move():
     # a run's part depends on the run alone, not on which other runs are still to do
     assert [control.shard_of(j, 7) for j in jobs[5:]] == parts[5:]
     assert control.shard_of(list(jobs[0]), 7) == parts[0]
+
+
+# ------------------------------------------------------------ the two checks before WRDS (E10_S1_CHECKS_PLAN)
+def test_check_folders_and_paths_and_unchanged_defaults(tmp_path, monkeypatch):
+    monkeypatch.setattr(control.small, "SMALL_DIR", tmp_path)
+    assert control.part_1a("score-rank", "null") == "1a-score-rank-null"
+    assert control.part_1a("score-rank", "rare") == "1a-score-rank-rare"
+    assert control.part_1a("score-rank") == "1a-score-rank" and control.part_1a() == "1a"
+    with pytest.raises(ValueError):
+        control.part_1a("score-rank", "other")
+    root = tmp_path / "results" / "dev-control"
+    assert control.path_1a("P1", 0.0, 50, 57, 20, "score-rank", None, "null") == \
+        root / "1a-score-rank-null" / "P1" / "ic000" / "n50" / "t57" / "run20.json"
+    assert control.path_1a("P3", 0.05, 700, 220, 7, "score-rank", 315, "rare") == \
+        root / "1a-score-rank-rare" / "P3" / "ic005" / "n700" / "d315" / "t220" / "run07.json"
+    # without a check, the paths are as before
+    assert control.path_1a("P1", 0.0, 50, 57, 20, "score-rank") == root / "1a-score-rank" / "P1" / "ic000" / "n50" / "t57" / "run20.json"
+    assert control.path_1a("P3", 0.05, 700, 220, 7, "score-rank", 315) == \
+        root / "1a-score-rank" / "P3" / "ic005" / "n700" / "d315" / "t220" / "run07.json"
+
+
+def test_the_existing_job_lists_are_unchanged(tmp_path, monkeypatch):
+    monkeypatch.setattr(control.small, "SMALL_DIR", tmp_path)
+    default = control.jobs_1a()
+    assert len(default) == 60 * 20 and all(len(j) == 5 for j in default) and default[0] == ("P1", 0.0, 50, 57, 0)
+    assert control.jobs_1a() == control.jobs_1a(control.RUNS_1A)
+    expected = [(p, ic, s, t, k, "score-rank") for (p, ic, s, t) in control.CELLS_1A for k in range(20)]
+    assert control.jobs_1a(20, "score-rank") == expected
+    assert len(control.jobs_1a(None, "score-rank", long=True)) == 12 * 10      # as with the old default of 20 runs
+    assert len(control.jobs_1a(None, "score-rank", ("P1",), [0.0, 0.02, 0.03])) == 3 * 4 * 20
+    # a check's records do not count as finished runs of the first control, nor the other way round
+    write(control.path_1a("P1", 0.0, 50, 57, 0, "score-rank", None, "null"), {})
+    write(control.path_1a("P1", 0.0, 50, 57, 20, "score-rank"), {})
+    assert ("P1", 0.0, 50, 57, 0, "score-rank") in control.jobs_1a(20, "score-rank")
+    null = control.jobs_1a(None, "score-rank", check="null")
+    assert ("P1", 0.0, 50, 57, 20, "score-rank", None, "null") in null and len(null) == 300
+
+
+def test_the_check_job_lists(tmp_path, monkeypatch):
+    monkeypatch.setattr(control.small, "SMALL_DIR", tmp_path)
+    null = control.jobs_1a(selection="score-rank", check="null")
+    assert len(null) == 300 and len(set(null)) == 300 and all(len(j) == 8 for j in null)
+    assert {(j[0], j[1], j[3], j[5], j[6], j[7]) for j in null} == {("P1", 0.0, 57, "score-rank", None, "null")}
+    assert {j[2] for j in null} == {50, 300, 700}
+    for s in (50, 300, 700):
+        assert sorted(j[4] for j in null if j[2] == s) == list(range(20, 120))
+    assert len(control.jobs_1a(2, "score-rank", check="null")) == 6
+    assert {j[4] for j in control.jobs_1a(2, "score-rank", check="null")} == {20, 21}
+    assert control.jobs_1a(selection="score-rank", plants=("P3",), check="null") == []
+    # the rare state: seven cells of 700 stocks and 315 dates
+    rare = control.jobs_1a(selection="score-rank", check="rare")
+    assert {(j[2], j[3], j[6], j[7]) for j in rare} == {(700, 220, 315, "rare")}
+    cells = {(j[0], j[1]): sum(1 for i in rare if i[:2] == j[:2]) for j in rare}
+    assert cells == {("P3", 0.05): 100, ("P4", 0.05): 100, ("P3", 0.0): 100, ("P3", 0.03): 40, ("P4", 0.03): 40,
+                     ("P3", 0.10): 40, ("P4", 0.10): 40}
+    assert {j[4] for j in rare if j[1] == 0.05} == set(range(100))
+    main = control.jobs_1a(selection="score-rank", ics=[0, 0.05], check="rare")
+    assert len(main) == 300
+    description = control.jobs_1a(40, "score-rank", ics=[0.03, 0.10], check="rare")
+    assert len(description) == 160 and {j[4] for j in description} == set(range(40))
+    assert len(control.jobs_1a(selection="score-rank", plants=("P4",), check="rare")) == 100 + 40 + 40
+    with pytest.raises(ValueError):
+        control.jobs_1a(selection="score-rank", long=True, check="rare")
+    # finished runs are skipped
+    write(control.path_1a("P3", 0.05, 700, 220, 3, "score-rank", 315, "rare"), {})
+    assert len(control.jobs_1a(selection="score-rank", ics=[0, 0.05], check="rare")) == 299
+    # the shards of the plan's arrays: every run in one of the 60 parts
+    parts = [control.shard_of(j, 60) for j in null]
+    assert set(parts) <= set(range(1, 61))
+
+
+def test_the_command_line_refuses_a_check_with_long_samples(monkeypatch):
+    from regime_fusion.dev.__main__ import main
+    with pytest.raises(SystemExit):
+        main(["control-1a", "--selection", "score-rank", "--check", "rare", "--long"])
+
+
+class _Recorder:
+    """Wraps a generator and records every call, so that two runs' draws can be compared."""
+
+    def __init__(self, rng, log):
+        self._rng, self._log = rng, log
+
+    def __getattr__(self, name):
+        method = getattr(self._rng, name)
+
+        def call(*args, **kwargs):
+            out = method(*args, **kwargs)
+            self._log.append((name, repr(args), repr(kwargs), np.asarray(out).tobytes()))
+            return out
+        return call
+
+
+def test_a_rare_sample_differs_from_the_balanced_one_only_in_the_state(ctx, monkeypatch):
+    for plant, ic, run in (("P3", 0.05, 0), ("P4", 0.10, 1), ("P3", 0.0, 2)):
+        balanced = control.planted_data(ctx, plant, ic, 700, run, dates=120)
+        rare = control.planted_data(ctx, plant, ic, 700, run, dates=120, state="rare")
+        assert np.array_equal(balanced["positions"], rare["positions"])
+        assert np.array_equal(balanced["tradable"], rare["tradable"])
+        for name in balanced["inputs"]:
+            if name != "rg:planted_state":
+                assert np.array_equal(balanced["inputs"][name], rare["inputs"][name], equal_nan=True), name
+        shuffled = rare["returns"] - rare["lambda"] * rare["g"]
+        assert shuffled == pytest.approx(balanced["returns"] - balanced["lambda"] * balanced["g"], nan_ok=True)
+        state = rare["inputs"]["rg:planted_state"][:, 0]
+        assert set(state) <= {-1.0, 1.0}
+        if ic > 0:
+            assert control.mean_spearman(rare["g"], rare["returns"]) == pytest.approx(ic, abs=control.IC_TOLERANCE_1A)
+        else:
+            assert rare["lambda"] == 0.0
+    # the same draws in the same order, whichever state
+    real = control.make_rng
+    logs = {}
+    for state in ("balanced", "rare"):
+        logs[state] = []
+        monkeypatch.setattr(control, "make_rng", lambda *a, _log=logs[state]: _Recorder(real(*a), _log))
+        control.planted_data(ctx, "P3", 0.05, 700, 0, dates=120, state=state)
+    assert logs["balanced"] == logs["rare"] and len(logs["rare"]) > 0
+    with pytest.raises(ValueError):
+        control.planted_data(ctx, "P3", 0.05, 700, 0, state="other")
+    # the default is the balanced state, unchanged
+    plain = control.planted_data(ctx, "P3", 0.05, 700, 0)
+    named = control.planted_data(ctx, "P3", 0.05, 700, 0, state="balanced")
+    assert np.array_equal(plain["returns"], named["returns"], equal_nan=True)
+
+
+def test_on_spells_counts_stretches():
+    assert control.on_spells(np.array([1, 1, -1, 1, -1, -1, 1.0])) == 3
+    assert control.on_spells(np.array([-1, -1.0])) == 0
+    assert control.on_spells(np.array([1.0])) == 1 and control.on_spells(np.array([])) == 0
+
+
+def test_the_rare_chain_on_share_and_spells_over_many_seeds():
+    tiny = synthetic_context(stocks=4, dates=30, seed=5)
+    shares, spells, firsts = [], [], []
+    for run in range(600):
+        state = control.planted_data(tiny, "P3", 0.0, 700, run, dates=315, state="rare")["inputs"]["rg:planted_state"][:, 0]
+        shares.append((state > 0).mean())
+        spells.append(control.on_spells(state))
+        firsts.append(state[0] > 0)
+    # the plan: on 20% of the time in the long run, 4.2 on-spells in 315 dates on average, the first date on with 0.2
+    assert np.mean(shares) == pytest.approx(0.2, abs=0.02)
+    assert np.mean(spells) == pytest.approx(4.2, abs=0.3)
+    assert np.mean(firsts) == pytest.approx(0.2, abs=0.05)
+    # and on one long series: the mean spell lengths are 63/4 = 15.75 (on) and 63 (off)
+    state = control.planted_data(tiny, "P3", 0.0, 700, 0, dates=40000, state="rare")["inputs"]["rg:planted_state"][:, 0]
+    change = np.flatnonzero(np.diff(state) != 0) + 1
+    edges = np.concatenate([[0], change, [len(state)]])
+    lengths, values = np.diff(edges)[1:-1], state[edges[1:-2]]      # complete spells only
+    assert (state > 0).mean() == pytest.approx(0.2, abs=0.03)
+    assert lengths[values > 0].mean() == pytest.approx(15.75, rel=0.12)
+    assert lengths[values < 0].mean() == pytest.approx(63, rel=0.12)
+
+
+def test_a_check_run_writes_to_its_folder_and_keeps_the_seeds(ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(control.small, "SMALL_DIR", tmp_path)
+    kwargs = dict(ctx=ctx, budget={"population": 8, "generations": 1}, selection="score-rank")
+    train = control.long_train(40)
+    plain = control.run_1a("P3", 0.05, 300, train, 0, write=False, dates=40, **kwargs)
+    rare = control.run_1a("P3", 0.05, 300, train, 0, dates=40, check="rare", **kwargs)
+    assert rare["check"] == "rare" and "check" not in plain and "rare_state" not in plain
+    assert control.path_1a("P3", 0.05, 300, train, 0, "score-rank", 40, "rare").exists()
+    assert not control.path_1a("P3", 0.05, 300, train, 0, "score-rank", 40).exists()
+    assert rare["provenance"]["check"] == "rare" and rare["test_dates"] == plain["test_dates"]
+    info = rare["rare_state"]
+    assert set(info) == {"on_share", "on_spells", "on_share_train", "on_spells_train", "on_test_dates",
+                         "gp_test_mean_on", "oracle_test_mean_on"}
+    state = control.planted_data(ctx, "P3", 0.05, 300, 0, dates=40, state="rare")["inputs"]["rg:planted_state"][:, 0]
+    assert info["on_share"] == pytest.approx((state > 0).mean()) and info["on_spells"] == control.on_spells(state)
+    assert info["on_spells_train"] == control.on_spells(state[:train])
+    assert info["on_test_dates"] == int((state[train:] > 0).sum())
+    assert (info["gp_test_mean_on"] is None) == (info["on_test_dates"] == 0)
+    # a null run is the plain run, in its own folder
+    plain = control.run_1a("P1", 0.0, 300, 12, 20, write=False, test_start=20, **kwargs)
+    null = control.run_1a("P1", 0.0, 300, 12, 20, test_start=20, check="null", **kwargs)
+    for key in ("tree", "fitness", "gp_test_mean", "references", "oracle_test_mean", "lambda"):
+        assert null[key] == plain[key], key
+    assert null["check"] == "null" and "rare_state" not in null
+    assert control.path_1a("P1", 0.0, 300, 12, 20, "score-rank", None, "null").exists()
+    # the seeds do not depend on the check
+    calls = {}
+    real = control.make_rng
+    for check in (None, "null", "rare"):
+        calls[check] = []
+        monkeypatch.setattr(control, "make_rng", lambda *a, _c=calls[check]: (_c.append(a), real(*a))[1])
+        control.run_1a("P3", 0.05, 300, train, 0, write=False, dates=40, check=check, **kwargs)
+    assert calls[None] == calls["null"] == calls["rare"]
+
+
+def test_run_job_1a_reads_the_check(monkeypatch):
+    seen = []
+    monkeypatch.setattr(control, "run_1a", lambda *a, **k: seen.append((a, k)) or
+                        {"fitness": 0.1, "detected": False, "seconds": 1.0})
+    control.run_job_1a(("P3", 0.05, 700, 220, 2, "score-rank", 315, "rare"))
+    control.run_job_1a(("P1", 0.0, 50, 57, 20, "score-rank", None, "null"))
+    assert seen[0] == (("P3", 0.05, 700, 220, 2), {"selection": "score-rank", "dates": 315, "check": "rare"})
+    assert seen[1] == (("P1", 0.0, 50, 57, 20), {"selection": "score-rank", "dates": None, "check": "null"})
+
+
+def fake_check(plant, ic, stocks, train, run, used, gp_test=0.0, refs=(0.0, 0.0, 0.0), spells=None):
+    record = fake_1a(plant, ic, stocks, train, run, control.detected(plant, used), gp_test, refs)
+    record["inputs_used"] = list(used)
+    if spells is not None:
+        record["dates"] = 315
+        record["rare_state"] = {"on_share": 0.2, "on_spells": spells + 1, "on_share_train": 0.2,
+                                "on_spells_train": spells, "on_test_dates": 10, "gp_test_mean_on": 0.0,
+                                "oracle_test_mean_on": 0.0}
+    return record
+
+
+def test_the_null_check_report(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(control.small, "SMALL_DIR", tmp_path / "small")
+    monkeypatch.setenv("RFGP_DATA_DIR", str(tmp_path / "data"))
+    assert control.report_check("score-rank", "null") == {}
+    assert "0 of 300 runs" in capsys.readouterr().out
+
+    def write_all(bias=0.0, skip=None):
+        for s in (50, 300, 700):
+            for k in range(20, 120):
+                path = control.path_1a("P1", 0.0, s, 57, k, "score-rank", None, "null")
+                if (s, k) == skip:
+                    path.unlink(missing_ok=True)
+                    continue
+                sign = (-1) ** k
+                used = ["fa:planted"] if k % 10 == 0 else (["rg:planted_state", "fa:planted"] if k % 10 == 1 else ["fa:x"])
+                write(path, fake_check("P1", 0.0, s, 57, k, used, 0.001 * sign, (0.002 * sign, bias + 0.001 * sign, 0.0005 * sign)))
+
+    write_all()
+    out = control.report_check("score-rank", "null")
+    text = capsys.readouterr().out
+    assert "300 runs found" in text and "300 of 300 runs" in text and "Verdict: met" in text
+    for label in ("GP", "best single input", "ridge", "LightGBM"):
+        assert f"  {label}: mean +0.000% per date" in text and "inside" in text
+    # chance levels: P1 found in 20% of the rules (used fa:planted), P4 in 10%, P2 and P3 never
+    assert "Chance levels (share of the rules that would count as found): P1 20%, P2 0%, P3 0%, P4 10%" in text
+    table = out["null"]
+    assert table["stocks"].tolist() == [50, 300, 700] and table["runs"].tolist() == [100, 100, 100]
+    assert (tmp_path / "small" / "results" / "control_1a_score_rank_null.csv").exists()
+    # the first control's report does not see the check's records
+    control.report("score-rank")
+    assert "0 runs found" in capsys.readouterr().out
+    # one learner off centre: not met
+    write_all(bias=0.01)
+    text = (control.report_check("score-rank", "null"), capsys.readouterr().out)[1]
+    assert "ridge: mean +1.000% per date" in text and "outside" in text
+    assert "Verdict: not met; outside two standard errors of zero: ridge." in text
+    # an incomplete set: no verdict
+    write_all(skip=(300, 57))
+    text = (control.report_check("score-rank", "null"), capsys.readouterr().out)[1]
+    assert "299 of 300 runs" in text and "No verdict: 299 of 300 runs." in text and "Verdict:" not in text
+
+
+def test_the_rare_check_report(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(control.small, "SMALL_DIR", tmp_path / "small")
+    monkeypatch.setenv("RFGP_DATA_DIR", str(tmp_path / "data"))
+    assert control.report_check("score-rank", "rare") == {}
+    assert "P3 at IC 0.05: 0 of 100 runs, no verdict." in capsys.readouterr().out
+    p3, p4 = ["fa:planted", "ta:planted", "rg:planted_state"], ["fa:planted", "rg:planted_state"]
+    for k in range(100):
+        spells = k % 4
+        write(control.path_1a("P3", 0.05, 700, 220, k, "score-rank", 315, "rare"),
+              fake_check("P3", 0.05, 700, 220, k, p3 if k < 85 else ["fa:planted"], 0.02, spells=spells))
+        write(control.path_1a("P4", 0.05, 700, 220, k, "score-rank", 315, "rare"),
+              fake_check("P4", 0.05, 700, 220, k, p4 if k < 70 else ["fa:planted"], 0.02, spells=spells))
+        # chance: at IC 0, 10 rules use what P3 needs, 25 what P4 needs
+        used = p3 if k < 10 else (p4 if k < 25 else ["ta:x"])
+        write(control.path_1a("P3", 0.0, 700, 220, k, "score-rank", 315, "rare"),
+              fake_check("P3", 0.0, 700, 220, k, used, 0.0, spells=spells))
+    for k in range(40):
+        write(control.path_1a("P4", 0.10, 700, 220, k, "score-rank", 315, "rare"),
+              fake_check("P4", 0.10, 700, 220, k, p4, 0.04, spells=1))
+    out = control.report_check("score-rank", "rare")
+    text = capsys.readouterr().out
+    assert "340 runs found" in text and "chance level at IC 0 over 100 runs: P3 10%, P4 25%" in text
+    assert "P3 at IC 0.05: found in 85 of 100 runs (at least 80 needed; chance 10%): met." in text
+    assert "P4 at IC 0.05: found in 70 of 100 runs (at least 80 needed; chance 25%): not met." in text
+    table = out["rare"]
+    row = table[(table["plant"] == "P4") & (table["ic"] == 0.10)].iloc[0]
+    assert row["runs"] == 40 and row["found"] == 1.0 and row["chance"] == pytest.approx(0.25)
+    assert row["gp_captured_median"] == pytest.approx(0.8)
+    zero = table[table["ic"] == 0].iloc[0]
+    assert zero["plant"] == "P3" and zero["found"] == pytest.approx(0.10)
+    spells = out["rare_spells"]
+    p3_rows = spells[(spells["plant"] == "P3") & (spells["ic"] == 0.05)]
+    assert p3_rows["on_spells_train"].tolist() == [0, 1, 2, 3] and p3_rows["runs"].tolist() == [25] * 4
+    assert p3_rows["found"].tolist() == pytest.approx([22 / 25, 21 / 25, 21 / 25, 21 / 25])
+    assert "Found by the number of on-spells in the training dates" in text
+    assert (tmp_path / "small" / "results" / "control_1a_score_rank_rare.csv").exists()
+    assert (tmp_path / "small" / "results" / "control_1a_score_rank_rare_spells.csv").exists()
+    # an incomplete plant: no verdict for it
+    for k in range(50, 100):
+        control.path_1a("P4", 0.05, 700, 220, k, "score-rank", 315, "rare").unlink()
+    control.report_check("score-rank", "rare")
+    text = capsys.readouterr().out
+    assert "P4 at IC 0.05: 50 of 100 runs, no verdict." in text and "P3 at IC 0.05: found in 85 of 100" in text

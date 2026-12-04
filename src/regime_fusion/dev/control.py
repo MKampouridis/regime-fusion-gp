@@ -76,6 +76,21 @@ HORIZON_1B = 20               # the indicator is scored against the return from 
 IC_TOLERANCE_1B = 0.002
 
 
+# The two checks before WRDS (docs/E10_S1_CHECKS_PLAN.md). "null": nothing planted, fresh samples (runs 20-119 of
+# the 81-date cells). "rare": long samples whose market state is on about a fifth of the time, in long spells.
+CHECKS = ("null", "rare")
+CHECK_RUNS = 100                            # runs per cell of a check (fewer with ``--runs``)
+NULL_FIRST_RUN = 20                         # the first control used runs 0-19
+NULL_CELLS = [("P1", 0.0, s, 57) for s in SIZES]
+RARE_DATES = 315
+RARE_CELLS = [("P3", 0.05), ("P4", 0.05), ("P3", 0.0), ("P3", 0.03), ("P4", 0.03), ("P3", 0.10), ("P4", 0.10)]
+RARE_RUNS = {0.0: 100, 0.05: 100, 0.03: 40, 0.10: 40}   # the plan's table: the runs of each strength
+STATES = ("balanced", "rare")
+RARE_FIRST_ON = 0.2                         # the first date is on with this probability
+RARE_ON_TO_OFF = 4 / 63                     # an on-spell lasts 15.75 dates on average
+RARE_OFF_TO_ON = 1 / 63                     # an off-spell lasts 63 dates on average
+
+
 def ic_label(ic: float) -> str:
     return f"ic{ic * 100:03.0f}"
 
@@ -181,14 +196,20 @@ def block_positions(n: int, length: int, mean_block: float, rng: np.random.Gener
 
 
 def planted_data(ctx: e9.Context, plant: str, ic: float, stocks: int, run_number: int,
-                 dates: int | None = None) -> dict[str, Any]:
+                 dates: int | None = None, state: str = "balanced") -> dict[str, Any]:
     """One replicate of the planted data from the small-cap context (see the module docstring). Everything
     random is drawn from one generator, in the same order whatever the plant and strength. With ``dates`` (a long
     sample) the real dates are first resampled to that many by a block bootstrap with its own generator, which
     depends on ``dates`` and the run only; everything else then runs along the new timeline. ``positions`` in the
-    result are the real dates' positions that the rows stand for."""
+    result are the real dates' positions that the rows stand for. ``state="rare"`` gives the rare two-state chain
+    of the second check (on at the first date with probability 0.2, then on to off with probability 4/63 and off
+    to on with 1/63 a date) from the same draws as the balanced one, so that it changes only the state and what
+    follows from it."""
     if plant not in PLANTS:
         raise ValueError(f"plant must be one of {PLANTS}")
+    if state not in STATES:
+        raise ValueError(f"state must be one of {STATES}")
+    chain = state
     config = load_config()
     rng = make_rng(config.base_seed, "dev", CAMPAIGN, "1a", stocks, run_number)
     hedged = np.asarray(ctx.hedged, dtype=float)
@@ -218,11 +239,19 @@ def planted_data(ctx: e9.Context, plant: str, ic: float, stocks: int, run_number
         chars[:, t] = AR * chars[:, t - 1] + scale * noise[:, t]
     u1, u2 = _rank_input(chars[0], tradable), _rank_input(chars[1], tradable)
     # 4. the market state
-    first, flips = rng.random(), rng.random(max(dates - 1, 0)) >= 0.9
-    state = np.empty(dates)
-    state[0] = 1.0 if first < 0.5 else -1.0
-    for t in range(1, dates):
-        state[t] = -state[t - 1] if flips[t - 1] else state[t - 1]
+    if chain == "rare":                    # the same draws, in the same order, as the balanced state's
+        first, draws = rng.random(), rng.random(max(dates - 1, 0))
+        state = np.empty(dates)
+        state[0] = 1.0 if first < RARE_FIRST_ON else -1.0
+        for t in range(1, dates):
+            switch = draws[t - 1] < (RARE_ON_TO_OFF if state[t - 1] > 0 else RARE_OFF_TO_ON)
+            state[t] = -state[t - 1] if switch else state[t - 1]
+    else:
+        first, flips = rng.random(), rng.random(max(dates - 1, 0)) >= 0.9
+        state = np.empty(dates)
+        state[0] = 1.0 if first < 0.5 else -1.0
+        for t in range(1, dates):
+            state[t] = -state[t - 1] if flips[t - 1] else state[t - 1]
     # 5. the planted component
     if plant == "P1":
         g = u1.copy()
@@ -295,17 +324,21 @@ SCORE_FITNESS = {"score-book": "book", "score-rank": "rank"}
 SELECTIONS = ("fitness", "holdback", "clipped", "ranks", *SCORE_FITNESS)
 
 
-def part_1a(selection: str = "fitness") -> str:
-    """The results folder of 1A for a way of choosing the model: ``1a``, or ``1a-holdback`` for the repair."""
+def part_1a(selection: str = "fitness", check: str | None = None) -> str:
+    """The results folder of 1A for a way of choosing the model: ``1a``, or ``1a-holdback`` for the repair; a
+    check adds its name (``1a-score-rank-null``, ``1a-score-rank-rare``)."""
     if selection not in SELECTIONS:
         raise ValueError(f"unknown selection {selection!r}")
-    return "1a" if selection == "fitness" else f"1a-{selection}"
+    if check is not None and check not in CHECKS:
+        raise ValueError(f"unknown check {check!r}")
+    part = "1a" if selection == "fitness" else f"1a-{selection}"
+    return part if check is None else f"{part}-{check}"
 
 
 def path_1a(plant: str, ic: float, stocks: int, train: int, run_number: int, selection: str = "fitness",
-            dates: int | None = None) -> Path:
+            dates: int | None = None, check: str | None = None) -> Path:
     """Where a run's record goes; a long sample (``dates``) has an extra folder ``d<dates>`` after the stocks'."""
-    folder = small.SMALL_DIR / "results" / CAMPAIGN / part_1a(selection) / plant / ic_label(ic) / f"n{stocks}"
+    folder = small.SMALL_DIR / "results" / CAMPAIGN / part_1a(selection, check) / plant / ic_label(ic) / f"n{stocks}"
     if dates is not None:
         folder = folder / f"d{dates}"
     return folder / f"t{train}" / f"run{run_number:02d}.json"
@@ -372,15 +405,18 @@ def _reference_scores(inputs: dict[str, np.ndarray], returns: np.ndarray, train:
 # ------------------------------------------------------------------------------------------------ runs, 1A
 def run_1a(plant: str, ic: float, stocks: int, train: int, run_number: int, write: bool = True, *,
            ctx: e9.Context | None = None, budget: dict[str, int] | None = None,
-           test_start: int = TEST_START, selection: str = "fitness", dates: int | None = None) -> dict[str, Any]:
+           test_start: int = TEST_START, selection: str = "fitness", dates: int | None = None,
+           check: str | None = None) -> dict[str, Any]:
     """Plant, evolve on the first ``train`` dates, score the GP and the references on the dates from
     ``test_start``. With ``selection="holdback"`` the GP evolves on the earlier training dates only and its
     model is the candidate that does best on the latest ones (``e9.choose_on_holdback``); the references
     always use every training date. With "score-book" or "score-rank" the GP is the scoring GP of E10 and its
     book is the top fifth of its score, as for the references. With ``dates`` the sample is a long one
     (``planted_data``): ``train`` must be ``long_train(dates)`` and the test dates start there.
-    ``ctx``, ``budget`` and ``test_start`` are for tests."""
-    part_1a(selection)
+    A ``check`` ("null" or "rare") writes to its own folder and records its name; "rare" uses the rare state and
+    records how the state fell. The check is never part of a seed. ``ctx``, ``budget`` and ``test_start`` are for
+    tests."""
+    part_1a(selection, check)
     if dates is not None:
         if train != long_train(dates):
             raise ValueError(f"a long sample of {dates} dates trains on {long_train(dates)} dates, not {train}")
@@ -390,7 +426,7 @@ def run_1a(plant: str, ic: float, stocks: int, train: int, run_number: int, writ
     base = load_rungs()[e9.BASE_RUNG]
     ctx = e9.context("small") if ctx is None else ctx
     budget = e9.BUDGET if budget is None else budget
-    data = planted_data(ctx, plant, ic, stocks, run_number, dates)
+    data = planted_data(ctx, plant, ic, stocks, run_number, dates, "rare" if check == "rare" else "balanced")
     inputs, returns, tradable, positions = data["inputs"], data["returns"], data["tradable"], data["positions"]
     n_dates = len(returns)
     train_pos, test_pos = np.arange(train), np.arange(test_start, n_dates)
@@ -430,12 +466,14 @@ def run_1a(plant: str, ic: float, stocks: int, train: int, run_number: int, writ
         return float(later.gross(signal).mean())
 
     if selection in SCORE_FITNESS:
-        gp_result = result(top_book(best.score(test_inputs, test_tradable), test_tradable))
+        gp_signal = top_book(best.score(test_inputs, test_tradable), test_tradable)
         model_text, model_tree = best.describe(), best.to_record()
     else:
-        gp_result = result(signals(best, test_inputs)["C"])
+        gp_signal = signals(best, test_inputs)["C"]
         model_text, model_tree = describe(best), to_record(best)
-    oracle = result(oracle_signal(plant, data["g"][test_pos], test_tradable))
+    gp_result = result(gp_signal)
+    oracle_book = oracle_signal(plant, data["g"][test_pos], test_tradable)
+    oracle = result(oracle_book)
 
     def captured(x: float) -> float | None:
         return _clean(x / oracle) if ic > 0 and oracle > 0 else None
@@ -457,22 +495,65 @@ def run_1a(plant: str, ic: float, stocks: int, train: int, run_number: int, writ
         "seconds": round(time.perf_counter() - started, 2),
     }
     extra = {} if dates is None else {"dates": dates}
+    if check is not None:
+        extra["check"] = check
     record.update(extra)
+    if check == "rare":
+        state = data["inputs"]["rg:planted_state"][:, 0]
+        on_test = state[test_pos] > 0
+
+        def mean_on(signal: np.ndarray) -> float | None:
+            return _clean(later.gross(signal)[on_test].mean()) if on_test.any() else None
+
+        record["rare_state"] = {
+            "on_share": float((state > 0).mean()), "on_spells": on_spells(state),
+            "on_share_train": float((state[train_pos] > 0).mean()), "on_spells_train": on_spells(state[train_pos]),
+            "on_test_dates": int(on_test.sum()), "gp_test_mean_on": mean_on(gp_signal),
+            "oracle_test_mean_on": mean_on(oracle_book)}
     record["provenance"] = provenance.collect(
         config, rung_digest=base.digest(overrides=budget), rung_spec=base.spec, experiment=CAMPAIGN, part="1a",
         plant=plant, ic=ic, stocks=stocks, train=train, run=run_number, selection=selection,
         sources=list(e9.SOURCES), **extra)
     if write:
-        provenance.write(path_1a(plant, ic, stocks, train, run_number, selection, dates), record)
+        provenance.write(path_1a(plant, ic, stocks, train, run_number, selection, dates, check), record)
     return record
 
 
-def jobs_1a(runs: int = RUNS_1A, selection: str = "fitness", plants=None, ics=None, long: bool = False) -> list[tuple]:
+def on_spells(state: np.ndarray) -> int:
+    """The number of spells (maximal stretches of consecutive dates) in which the state is on (positive)."""
+    on = np.asarray(state) > 0
+    return int(on[:1].sum() + (on[1:] & ~on[:-1]).sum())
+
+
+def jobs_1a(runs: int | None = None, selection: str = "fitness", plants=None, ics=None, long: bool = False,
+            check: str | None = None) -> list[tuple]:
     """Unfinished runs as (plant, ic, stocks, train, run), with the selection added when it is not "fitness".
-    ``plants`` default to P1-P3 (P4's cells, ``CELLS_P4``, come when it is named), ``ics`` limits the strengths.
-    With ``long`` only the long samples (``CELLS_LONG``, at most ``RUNS_LONG`` runs each, ``plants`` default P3 and
-    P4) come, as (plant, ic, stocks, train, run, selection, dates)."""
+    ``runs`` defaults to ``RUNS_1A``. ``plants`` default to P1-P3 (P4's cells, ``CELLS_P4``, come when it is
+    named), ``ics`` limits the strengths. With ``long`` only the long samples (``CELLS_LONG``, at most
+    ``RUNS_LONG`` runs each, ``plants`` default P3 and P4) come, as (plant, ic, stocks, train, run, selection, dates).
+    With a ``check`` only its runs come, as (plant, ic, stocks, train, run, selection, dates, check): "null" P1 at
+    IC 0 with 50, 300 and 700 stocks and 57 training dates, runs 20-119; "rare" the seven cells of ``RARE_CELLS``
+    with 700 stocks and 315 dates, runs 0-99 at IC 0 and 0.05 and 0-39 at 0.03 and 0.10. ``runs`` (default all)
+    then takes the first runs of each cell; ``plants`` (default P1 for "null", P3 and P4 for "rare") and ``ics``
+    filter as usual."""
     wanted = None if ics is None else {float(i) for i in ics}
+    if check is not None:
+        if long:
+            raise ValueError("a check cannot be combined with the long samples")
+        part_1a(selection, check)
+        limit = CHECK_RUNS if runs is None else runs
+        if check == "null":
+            plants = ("P1",) if plants is None else plants
+            cells = [(p, ic, s, t, None, range(NULL_FIRST_RUN, NULL_FIRST_RUN + min(limit, CHECK_RUNS)))
+                     for (p, ic, s, t) in NULL_CELLS]
+        else:
+            plants = ("P3", "P4") if plants is None else plants
+            cells = [(p, ic, 700, long_train(RARE_DATES), RARE_DATES, range(min(limit, RARE_RUNS[ic])))
+                     for (p, ic) in RARE_CELLS]
+        return [(p, ic, s, t, k, selection, d, check) for (p, ic, s, t, d, ks) in cells
+                if p in plants and (wanted is None or ic in wanted) for k in ks
+                if not path_1a(p, ic, s, t, k, selection, d, check).exists()]
+    runs = RUNS_1A if runs is None else runs
     if long:
         plants = ("P3", "P4") if plants is None else plants
         return [(p, ic, s, t, k, selection, d) for (p, ic, s, t, d) in CELLS_LONG
@@ -493,8 +574,11 @@ def shard_of(job: tuple, parts: int) -> int:
 
 
 def run_job_1a(job: tuple) -> str:
-    """Run a job of ``jobs_1a``: 5 elements (plant, ic, stocks, train, run), 6 with the selection, 7 with the dates."""
-    record = run_1a(*job[:5], selection=job[5] if len(job) > 5 else "fitness", dates=job[6] if len(job) > 6 else None)
+    """Run a job of ``jobs_1a``: 5 elements (plant, ic, stocks, train, run), 6 with the selection, 7 with the dates,
+    8 with the check."""
+    kwargs = {"check": job[7]} if len(job) > 7 else {}
+    record = run_1a(*job[:5], selection=job[5] if len(job) > 5 else "fitness", dates=job[6] if len(job) > 6 else None,
+                    **kwargs)
     return (f"{job}: fitness {record['fitness']:.3f}, detected {record['detected']}, "
             f"{record['seconds']:.0f} s")
 
@@ -788,4 +872,146 @@ def report(selection: str = "fitness") -> dict[str, pd.DataFrame]:
     return out
 
 
-__all__ = ["CELLS_1A", "CELLS_P4", "CELLS_LONG", "planted_data", "run_1a", "jobs_1a", "run_job_1a", "run_1b", "jobs_1b", "run_job_1b", "report"]
+# ------------------------------------------------------------------------------------ the checks' reports
+NULL_TOTAL = len(NULL_CELLS) * CHECK_RUNS          # 300
+PASS_RARE = 0.8
+
+
+def _flat_check(r: dict) -> dict:
+    """A check's record as one row: ``_flat_1a``, whether the rule would count as found for each plant (the chance
+    level at IC 0), and for rare runs how the state fell."""
+    row = _flat_1a(r)
+    used = r.get("inputs_used") or []
+    for p in PLANTS:
+        row[f"found_{p}"] = detected(p, used)
+    rare = r.get("rare_state") or {}
+    for key in ("on_share", "on_spells", "on_share_train", "on_spells_train", "on_test_dates"):
+        row[key] = rare.get(key)
+    return row
+
+
+def _mean_se(x: np.ndarray) -> tuple[float, float]:
+    x = np.asarray(x, dtype=float)
+    mean = float(x.mean()) if len(x) else float("nan")
+    se = float(x.std(ddof=1) / math.sqrt(len(x))) if len(x) > 1 else float("nan")
+    return mean, se
+
+
+def null_lines(frame: pd.DataFrame) -> tuple[list[str], pd.DataFrame]:
+    """Check A: each learner's mean test result over the pooled runs, against two standard errors (the runs'
+    standard deviation over the square root of their number, as in ``conditions_1a``). A verdict only with
+    exactly the 300 planned runs."""
+    n = len(frame)
+    expected = {(s, k) for (_, _, s, _) in NULL_CELLS for k in range(NULL_FIRST_RUN, NULL_FIRST_RUN + CHECK_RUNS)}
+    complete = n == NULL_TOTAL and set(zip(frame["stocks"].astype(int), frame["run"].astype(int))) == expected
+    lines = [f"Check A (nothing planted): {n} of {NULL_TOTAL} runs"]
+    outside = []
+    for label, column in LEARNERS.items():
+        mean, se = _mean_se(frame[column]) if n else (float("nan"), float("nan"))
+        if not math.isfinite(se):
+            lines.append(f"  {label}: too few runs to judge")
+            outside.append(label)
+            continue
+        inside = abs(mean) <= 2 * se
+        if not inside:
+            outside.append(label)
+        lines.append(f"  {label}: mean {100 * mean:+.3f}% per date, 2 SE {100 * 2 * se:.3f}%: "
+                     f"{'inside' if inside else 'outside'}")
+    if not complete:
+        lines.append(f"  No verdict: {n} of {NULL_TOTAL} runs.")
+    elif outside:
+        lines.append(f"  Verdict: not met; outside two standard errors of zero: {', '.join(outside)}.")
+    else:
+        lines.append("  Verdict: met; every learner's mean is within two standard errors of zero.")
+    rows = []
+    for (s, t), g in frame.groupby(["stocks", "train"], sort=True):
+        row = {"stocks": s, "train": t, "runs": len(g)}
+        for label, column in LEARNERS.items():
+            mean, se = _mean_se(g[column])
+            row[f"{column}_mean"], row[f"{column}_2se"] = 100 * mean, 100 * 2 * se
+        row["uses_planted"] = 100 * float(g["uses_planted"].mean())
+        row["fitness_mean"] = float(g["fitness"].mean())
+        rows.append(row)
+    table = pd.DataFrame(rows)
+    if n:
+        lines.append("  Chance levels (share of the rules that would count as found): " +
+                     ", ".join(f"{p} {100 * frame[f'found_{p}'].mean():.0f}%" for p in PLANTS))
+    return lines, table
+
+
+def rare_lines(frame: pd.DataFrame) -> tuple[list[str], pd.DataFrame, pd.DataFrame]:
+    """Check B: per plant and strength the runs, the share found, the chance level beside it (from the IC 0 runs,
+    which serve both plants) and the median captured shares; a verdict per plant at IC 0.05 only with its 100
+    runs; and detection by the number of on-spells in the training dates."""
+    zero = frame[frame["ic"] == 0]
+    chance = {p: (float(zero[f"found_{p}"].mean()) if len(zero) else float("nan")) for p in ("P3", "P4")}
+    rows = []
+    for (p, ic), g in frame.groupby(["plant", "ic"], sort=True):
+        row = {"plant": p, "ic": ic, "runs": len(g), "found": float(g[f"found_{p}"].mean()),
+               "chance": chance.get(p, float("nan")), "gp_captured_median": float(g["gp_captured"].median())}
+        for k in REFERENCES:
+            row[f"{k}_captured_median"] = float(g[f"{k}_captured"].median())
+        rows.append(row)
+    table = pd.DataFrame(rows, columns=["plant", "ic", "runs", "found", "chance", "gp_captured_median",
+                                        *[f"{k}_captured_median" for k in REFERENCES]])
+    lines = [f"Check B (rare state): {len(frame)} runs; chance level at IC 0 over {len(zero)} runs: " +
+             ", ".join(f"{p} {100 * c:.0f}%" if math.isfinite(c) else f"{p} none" for p, c in chance.items())]
+    for p in ("P3", "P4"):
+        g = frame[(frame["plant"] == p) & (frame["ic"] == 0.05)]
+        complete = len(g) == RARE_RUNS[0.05] and set(g["run"].astype(int)) == set(range(RARE_RUNS[0.05]))
+        if not complete:
+            lines.append(f"  {p} at IC 0.05: {len(g)} of {RARE_RUNS[0.05]} runs, no verdict.")
+            continue
+        found = int(g[f"found_{p}"].sum())
+        lines.append(f"  {p} at IC 0.05: found in {found} of {len(g)} runs (at least {int(PASS_RARE * len(g))} "
+                     f"needed; chance {100 * chance[p]:.0f}%): {'met' if found >= PASS_RARE * len(g) else 'not met'}.")
+    spells = []
+    for (p, ic, k), g in frame.groupby(["plant", "ic", "on_spells_train"], sort=True):
+        spells.append({"plant": p, "ic": ic, "on_spells_train": int(k), "runs": len(g),
+                       "found": float(g[f"found_{p}"].mean())})
+    spells = pd.DataFrame(spells, columns=["plant", "ic", "on_spells_train", "runs", "found"])
+    return lines, table, spells
+
+
+def report_check(selection: str = "score-rank", check: str = "null") -> dict[str, pd.DataFrame]:
+    """Print and write the report of a check (docs/E10_S1_CHECKS_PLAN.md) on whatever runs exist; its tables go
+    to ``control_<part>.csv`` (and ``..._spells.csv`` for the rare state's detection by on-spells)."""
+    if check not in CHECKS:
+        raise ValueError(f"unknown check {check!r}")
+    part = part_1a(selection, check)
+    pd.set_option("display.width", 250)
+    pd.set_option("display.max_columns", 40)
+    records = _records(small.SMALL_DIR / "results" / CAMPAIGN / part)
+    print(f"Control 1A, check {check!r}, version {selection!r}: {len(records)} runs found")
+    frame = pd.DataFrame([_flat_check(r) for r in records])
+    out: dict[str, pd.DataFrame] = {}
+    stem = small.SMALL_DIR / "results" / f"control_{part.replace('-', '_')}"
+    stem.parent.mkdir(parents=True, exist_ok=True)
+    if check == "null":
+        if frame.empty:
+            print(f"Check A (nothing planted): 0 of {NULL_TOTAL} runs\n  No verdict: 0 of {NULL_TOTAL} runs.")
+            return out
+        lines, table = null_lines(frame)
+        out["null"] = table
+        print("\n".join(lines))
+        print("\nPer cell (test means and 2 SE in % per date, before costs; uses_planted in %):")
+        print(table.round(3).to_string(index=False))
+    else:
+        if frame.empty:
+            print("Check B (rare state): 0 runs\n  P3 at IC 0.05: 0 of 100 runs, no verdict.\n"
+                  "  P4 at IC 0.05: 0 of 100 runs, no verdict.")
+            return out
+        lines, table, spells = rare_lines(frame)
+        out["rare"], out["rare_spells"] = table, spells
+        print("\n".join(lines))
+        print("\nPer plant and strength (found and chance in %; captured = share of the oracle's result):")
+        print(table.assign(found=100 * table["found"], chance=100 * table["chance"]).round(3).to_string(index=False))
+        print("\nFound by the number of on-spells in the training dates (found in %):")
+        print(spells.assign(found=100 * spells["found"]).round(3).to_string(index=False))
+        spells.to_csv(stem.with_name(stem.name + "_spells.csv"), index=False)
+    out[check].to_csv(stem.with_name(stem.name + ".csv"), index=False)
+    return out
+
+
+__all__ = ["CELLS_1A", "CELLS_P4", "CELLS_LONG", "planted_data", "run_1a", "jobs_1a", "run_job_1a", "run_1b", "jobs_1b",
+           "run_job_1b", "report", "report_check"]
