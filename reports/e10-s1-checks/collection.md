@@ -52,3 +52,17 @@ Before 2871765: 118 layered-modular-gp elements running, none pending (136 with 
 - `python -m regime_fusion.dev control-report --selection score-rank --check nullref` (about 2 s, exit 0, nothing on stderr); its whole output is `control_report_score-rank-nullref.txt`; tables `control_1a_score_rank_nullref.csv` and `…_dates.csv`.
 - I recomputed the twelve means and standard errors from the 6,000 records with a separate script; they equal the report's to the printed digits.
 - The rule (DECISIONS, 4 December): each of the four books in each of the three cells within three standard errors of zero. All twelve are inside (largest |mean/SE| 1.51: ridge at 300 stocks). The report prints "Verdict: all 12 inside three standard errors of zero." By the approved rule, ridge's miss in check A is read as chance, check A stays recorded as not met by its letter with this examination beside it, and the gate's first part is taken as satisfied; check B's arrays go in under the approved checks plan without a further yes, and the result is reported to MK.
+
+## Check B
+
+Before the first submission: `git pull --ff-only` on CERES (fa01bbe..75fbbc4, a fast-forward; only files under `reports/e10-s1-checks/` changed); `qstat -u mkampo` showed 113 layered-modular-gp elements running, none pending; `1a-score-rank-rare` did not exist.
+
+| job id | command (exact) | submitted (UTC) | commit on CERES | by |
+|---|---|---|---|---|
+| 2871784 | `qsub -t 1-2 -tc 2 -v N=60,ARGS="--selection score-rank --check rare --ics 0 0.05" scripts/ceres/control.sge` (test elements) | 2026-12-04 13:20:34 | 75fbbc4 | Claude, Sonnet helper |
+| 2871792 | `qsub -t 3-60 -tc 58 -v ARGS="--selection score-rank --check rare --ics 0 0.05" scripts/ceres/control.sge` | 2026-12-04 15:06:59 | 75fbbc4 | Claude (Opus) |
+| 2871793 | `qsub -t 1-40 -tc 40 -v ARGS="--selection score-rank --check rare --ics 0.03 0.10 --runs 40" scripts/ceres/control.sge` | 2026-12-04 15:06:59 | 75fbbc4 | Claude (Opus) |
+
+Test elements (2871784): both `failed` 0 and `exit_status` 0; element 1 on compute-3-16 (3,075 s, 6 runs), element 2 on compute-0-27 (6,218 s, 9 runs; IC 0 runs at 315 dates took about 820 s each, against 585 s planned for IC 0.05); no `Traceback`, `Error` or `Killed` in the logs; 15 records, all under `1a-score-rank-rare` (P3/ic000 5, P3/ic005 4, P4/ic005 6), carrying `check` "rare", selection score-rank, commit 75fbbc4 and `dirty` true (`git status` on CERES shows only the untracked `logs/`); `1a-score-rank` still 1,720 records and `1a-score-rank-null` 300. Their results were not read.
+
+Before 2871792 and 2871793: `qstat -u mkampo` showed 7 layered-modular-gp elements (2871761) running; 15 records under `1a-score-rank-rare` (the test elements'). After: 105 check B elements running.
