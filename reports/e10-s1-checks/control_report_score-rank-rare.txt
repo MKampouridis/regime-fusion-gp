@@ -1,0 +1,62 @@
+Control 1A, check 'rare', version 'score-rank': 460 runs found
+Check B (rare state): 460 runs; chance level at IC 0 over 100 runs: P3 6%, P4 14%
+  P3 at IC 0.05: found in 91 of 100 runs (at least 80 needed; chance 6%): met.
+  P4 at IC 0.05: found in 98 of 100 runs (at least 80 needed; chance 14%): met.
+
+Per plant and strength (found and chance in %; captured = share of the oracle's result):
+plant   ic  runs  found  chance  gp_captured_median  best_single_captured_median  ridge_captured_median  lightgbm_captured_median
+   P3 0.00   100    6.0     6.0                 NaN                          NaN                    NaN                       NaN
+   P3 0.03    40   82.5     6.0               0.946                        0.842                  0.728                     0.631
+   P3 0.05   100   91.0     6.0               0.985                        0.821                  0.784                     0.825
+   P3 0.10    40   97.5     6.0               0.998                        0.844                  0.841                     0.938
+   P4 0.03    40   97.5    14.0               0.990                        0.579                  0.510                     0.602
+   P4 0.05   100   98.0    14.0               0.942                        0.623                  0.571                     0.766
+   P4 0.10    40  100.0    14.0               0.980                        0.706                  0.668                     0.947
+
+Found by the number of on-spells in the training dates (found in %):
+plant   ic  on_spells_train  runs   found
+   P3 0.00                0     3   0.000
+   P3 0.00                1    13   0.000
+   P3 0.00                2    25   8.000
+   P3 0.00                3    25   8.000
+   P3 0.00                4    25   8.000
+   P3 0.00                5     7   0.000
+   P3 0.00                6     2   0.000
+   P3 0.03                0     2   0.000
+   P3 0.03                1     4  75.000
+   P3 0.03                2     6  66.667
+   P3 0.03                3    14  92.857
+   P3 0.03                4    11 100.000
+   P3 0.03                5     3  66.667
+   P3 0.05                0     3   0.000
+   P3 0.05                1    13  84.615
+   P3 0.05                2    25  88.000
+   P3 0.05                3    25  96.000
+   P3 0.05                4    25 100.000
+   P3 0.05                5     7 100.000
+   P3 0.05                6     2 100.000
+   P3 0.10                0     2  50.000
+   P3 0.10                1     4 100.000
+   P3 0.10                2     6 100.000
+   P3 0.10                3    14 100.000
+   P3 0.10                4    11 100.000
+   P3 0.10                5     3 100.000
+   P4 0.03                0     2  50.000
+   P4 0.03                1     4 100.000
+   P4 0.03                2     6 100.000
+   P4 0.03                3    14 100.000
+   P4 0.03                4    11 100.000
+   P4 0.03                5     3 100.000
+   P4 0.05                0     3  33.333
+   P4 0.05                1    13 100.000
+   P4 0.05                2    25 100.000
+   P4 0.05                3    25 100.000
+   P4 0.05                4    25 100.000
+   P4 0.05                5     7 100.000
+   P4 0.05                6     2 100.000
+   P4 0.10                0     2 100.000
+   P4 0.10                1     4 100.000
+   P4 0.10                2     6 100.000
+   P4 0.10                3    14 100.000
+   P4 0.10                4    11 100.000
+   P4 0.10                5     3 100.000
