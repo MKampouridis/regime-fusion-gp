@@ -1,6 +1,6 @@
 # Plan for approval: a GP that scores stocks, and the regime question on a long history (E10)
 
-**Status: proposed on 11 November 2026; stage S1 approved and run (DECISIONS, 3 and 4 December 2026). Later stages wait for the gate before WRDS (DECISIONS, 4 December 2026).**
+**Status: proposed on 11 November 2026; stage S1 approved and run (DECISIONS, 3 and 4 December 2026). Checks A (by the examination) and B met; the 1975–2000 regime test dropped; S2 next, then the gate before WRDS (DECISIONS, 4 December 2026).**
 
 Written by Claude at Michael's request after E9 ([`DECISIONS.md`](DECISIONS.md), 11 November 2026). It follows the same discipline as [`E9_PLAN.md`](E9_PLAN.md): rules fixed before any run, every variant reported, a positive control before real data.
 
@@ -82,7 +82,7 @@ Analyst forecasts (I/B/E/S) and earnings-surprise signals are left for later: th
 - **Bridge, 2010–2018:** the same years as now, without survivorship bias. This measures how much the bias in the present small-cap data matters. Development data.
 - **Clean test A, 2019–2025 (the main test):** not looked at for this universe. Rules evolved on the 15 years before each test year.
 - **Clean test B, 2001–2009:** walk-forward, each block of three years tested with rules evolved on the 15 years before it. Nobody on this project has looked at these years. Like test A it lies after decimalisation (2001), so spreads and market structure are comparable with today's.
-- **Years before 2001:** training data for test B. Markets then worked differently (prices in fractions, far wider spreads, little algorithmic trading) and most of the 17 factors were discovered on those decades, so no claim of profit is made on them. They serve as a separate test of the regime question only (1975–2000, rules 4 and 5 below), and only if the control's long samples show that the 25 years from 2001 hold too few dates to detect a regime effect. Otherwise that test is dropped.
+- **Years before 2001:** training data for test B. Markets then worked differently (prices in fractions, far wider spreads, little algorithmic trading) and most of the 17 factors were discovered on those decades, so no claim of profit is made on them. They serve as a separate test of the regime question only (1975–2000, rules 4 and 5 below), and only if the control's long samples show that the 25 years from 2001 hold too few dates to detect a regime effect. Otherwise that test is dropped. (Dropped on 4 December 2026: check B met for both plants; DECISIONS.)
 - **Why any old data at all:** a regime effect is counted in episodes, not days. There are about two bear markets since 2010, four since 2000 and eight since 1975.
 - **A limit to state plainly:** the 17 factors come from a literature that studied the decades before 2010, so test B is clean for the GP's design but not for the choice of inputs. The comparison with benchmarks on the same inputs is unaffected by this.
 - **Where the paper goes matters:** referees in finance expect long samples and may ask for the early decades; a computing venue will not.
