@@ -1,0 +1,14 @@
+Control 1A, check 'null', version 'score-rank': 300 runs found
+Check A (nothing planted): 300 of 300 runs
+  GP: mean -0.021% per date, 2 SE 0.049%: inside
+  best single input: mean +0.012% per date, 2 SE 0.051%: inside
+  ridge: mean -0.071% per date, 2 SE 0.055%: outside
+  LightGBM: mean -0.044% per date, 2 SE 0.051%: inside
+  Verdict: not met; outside two standard errors of zero: ridge.
+  Chance levels (share of the rules that would count as found): P1 32%, P2 15%, P3 7%, P4 13%
+
+Per cell (test means and 2 SE in % per date, before costs; uses_planted in %):
+ stocks  train  runs  gp_test_mean  gp_test_2se  best_single_test_mean  best_single_test_2se  ridge_test_mean  ridge_test_2se  lightgbm_test_mean  lightgbm_test_2se  uses_planted  fitness_mean
+     50     57   100        -0.047        0.129                  0.006                 0.134           -0.157           0.152              -0.054              0.136          74.0         0.542
+    300     57   100        -0.001        0.060                  0.009                 0.064           -0.006           0.055              -0.030              0.058          75.0         0.570
+    700     57   100        -0.014        0.038                  0.020                 0.034           -0.048           0.035              -0.049              0.040          86.0         0.557
