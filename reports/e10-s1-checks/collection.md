@@ -28,3 +28,27 @@ Before 2871756: `qstat -u mkampo` showed no jobs; 11 records under `1a-score-ran
 ## Check A: the rule as written
 
 The rule (plan and DECISIONS, 4 December): each learner's mean within two standard errors of zero. Ridge is outside (−0.071% against 0.055%); the other three are inside. The report prints "Verdict: not met; outside two standard errors of zero: ridge." The best single input, the learner that missed on 11 November and 4 December, is inside. By the approved plan, when a learner other than the best single input misses, the check is reported as not met, nothing is rerun and Michael decides; check B's arrays are not submitted until he has.
+
+## Examination of check A (references only)
+
+Plan: `docs/E10_S1_EXAMINATION_PLAN.md` (approved 4 December 2026). Before the first submission: `git pull --ff-only` on CERES (67bd0b7..fa01bbe, a fast-forward; before it `git status` showed only the untracked `logs/`); `qstat -u mkampo` showed the layered-modular-gp arrays 2871760 and 2871761 (118 elements running); `1a-score-rank-nullref` did not exist; 300 records under `1a-score-rank-null` and 1,720 under `1a-score-rank`.
+
+| job id | command (exact) | submitted (UTC) | commit on CERES | by |
+|---|---|---|---|---|
+| 2871764 | `qsub -t 1-2 -tc 2 -v N=20,ARGS="--selection score-rank --check nullref" scripts/ceres/control.sge` (test elements) | 2026-12-04 13:02:11 | fa01bbe | Claude, Sonnet helper |
+
+Test elements (2871764): both on compute-0-38, `failed` 0 and `exit_status` 0, 385 s and 393 s, peak memory about 1 GB; 617 records under `1a-score-rank-nullref` (n50 225, n300 205, n700 187), 307 and 310 as the plan states; about 1.6 s a sample at 700 stocks; no `Traceback`, `Error` or `Killed` in the logs; `1a-score-rank-null` still 300 records and `1a-score-rank` 1,720. Their results were not read.
+
+| job id | command (exact) | submitted (UTC) | commit on CERES | by |
+|---|---|---|---|---|
+| 2871765 | `qsub -t 3-20 -tc 18 -v ARGS="--selection score-rank --check nullref" scripts/ceres/control.sge` (main array) | 2026-12-04 13:10:52 | fa01bbe | Claude, Sonnet helper |
+
+Before 2871765: 118 layered-modular-gp elements running, none pending (136 with this array); 617 records under `1a-score-rank-nullref`.
+
+### Examination: collection and the rule as written
+
+- 2871765 had left the queue by the 2-minute check after its last element; `qacct`: 18 tasks, all `failed` 0 and `exit_status` 0, wall-clock 288–427 s, peak memory 0.96–1.02 GB. Logs: 2 (2871764) and 18 (2871765); none contains `Traceback`, `Error` or `Killed`.
+- Records: 2,000 in each of `n50`, `n300` and `n700` under `1a-score-rank-nullref/P1/ic000/…/t57/`, run numbers exactly 120–2,119 in each; the same on CERES and after the rsync. `1a-score-rank-null` still 300 records, `1a-score-rank` 1,720.
+- `python -m regime_fusion.dev control-report --selection score-rank --check nullref` (about 2 s, exit 0, nothing on stderr); its whole output is `control_report_score-rank-nullref.txt`; tables `control_1a_score_rank_nullref.csv` and `…_dates.csv`.
+- I recomputed the twelve means and standard errors from the 6,000 records with a separate script; they equal the report's to the printed digits.
+- The rule (DECISIONS, 4 December): each of the four books in each of the three cells within three standard errors of zero. All twelve are inside (largest |mean/SE| 1.51: ridge at 300 stocks). The report prints "Verdict: all 12 inside three standard errors of zero." By the approved rule, ridge's miss in check A is read as chance, check A stays recorded as not met by its letter with this examination beside it, and the gate's first part is taken as satisfied; check B's arrays go in under the approved checks plan without a further yes, and the result is reported to MK.

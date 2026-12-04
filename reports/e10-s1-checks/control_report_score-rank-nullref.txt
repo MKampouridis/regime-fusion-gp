@@ -1,0 +1,15 @@
+Control 1A, check 'nullref', version 'score-rank': 6000 runs found
+Examination of check A (references only, nothing planted): 6,000 of 6,000 runs
+  50 stocks, best single input: mean -0.0178% per date, 3 SE 0.0455%, mean/SE -1.18, 2000 runs: inside
+  50 stocks, ridge: mean +0.0029% per date, 3 SE 0.0453%, mean/SE +0.19, 2000 runs: inside
+  50 stocks, LightGBM: mean +0.0158% per date, 3 SE 0.0461%, mean/SE +1.03, 2000 runs: inside
+  50 stocks, random characteristic: mean +0.0039% per date, 3 SE 0.0459%, mean/SE +0.25, 2000 runs: inside
+  300 stocks, best single input: mean +0.0008% per date, 3 SE 0.0184%, mean/SE +0.13, 2000 runs: inside
+  300 stocks, ridge: mean -0.0095% per date, 3 SE 0.0187%, mean/SE -1.51, 2000 runs: inside
+  300 stocks, LightGBM: mean +0.0014% per date, 3 SE 0.0186%, mean/SE +0.23, 2000 runs: inside
+  300 stocks, random characteristic: mean -0.0076% per date, 3 SE 0.0187%, mean/SE -1.22, 2000 runs: inside
+  700 stocks, best single input: mean +0.0041% per date, 3 SE 0.0127%, mean/SE +0.97, 2000 runs: inside
+  700 stocks, ridge: mean -0.0034% per date, 3 SE 0.0124%, mean/SE -0.83, 2000 runs: inside
+  700 stocks, LightGBM: mean -0.0058% per date, 3 SE 0.0127%, mean/SE -1.38, 2000 runs: inside
+  700 stocks, random characteristic: mean -0.0020% per date, 3 SE 0.0123%, mean/SE -0.49, 2000 runs: inside
+  Verdict: all 12 inside three standard errors of zero.
