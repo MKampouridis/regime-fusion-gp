@@ -63,7 +63,9 @@ def main(argv: list[str] | None = None) -> int:
                                   "whichever runs are already finished)")
             sub.add_argument("--check", choices=control.CHECKS, default=None,
                              help="the checks before WRDS (docs/E10_S1_CHECKS_PLAN.md): 'null' (nothing planted, "
-                                  "runs 20-119) or 'rare' (315 dates with a rare state); not with --long")
+                                  "runs 20-119) or 'rare' (315 dates with a rare state); 'nullref' (the examination "
+                                  "of check A, docs/E10_S1_EXAMINATION_PLAN.md: references only, runs 120-2119, "
+                                  "--selection score-rank only); not with --long")
     sub = commands.add_parser("control-report", help="summarise the positive control and apply the plan's conditions")
     sub.add_argument("--selection", choices=control.SELECTIONS, default="fitness")
     sub.add_argument("--check", choices=control.CHECKS, default=None, help="report a check instead")
@@ -93,6 +95,9 @@ def main(argv: list[str] | None = None) -> int:
                 log.info("chosen exits: %s", replicate.chosen_exits())
         replicate.report()
         return 0
+    if args.command in ("control-1a", "control-report") and args.check == "nullref" \
+            and args.selection != control.NULLREF_SELECTION:
+        parser.error(f"--check nullref needs --selection {control.NULLREF_SELECTION}")
     if args.command == "control-report":
         if args.check is None:
             control.report(args.selection)

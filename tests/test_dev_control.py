@@ -997,3 +997,191 @@ def test_the_rare_check_report(tmp_path, monkeypatch, capsys):
     control.report_check("score-rank", "rare")
     text = capsys.readouterr().out
     assert "P4 at IC 0.05: 50 of 100 runs, no verdict." in text and "P3 at IC 0.05: found in 85 of 100" in text
+
+
+# --------------------------------------------------- the examination of check A (E10_S1_EXAMINATION_PLAN)
+def test_run_nullref_equals_the_references_and_oracle_of_a_full_run(ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(control.small, "SMALL_DIR", tmp_path)
+    for stocks, run in ((50, 20), (300, 21), (700, 22)):
+        full = control.run_1a("P1", 0.0, stocks, 12, run, write=False, ctx=ctx,
+                              budget={"population": 8, "generations": 1}, test_start=20, selection="score-rank")
+        ref = control.run_nullref(stocks, run, ctx=ctx, train=12, test_start=20)
+        for k in control.REFERENCES:
+            assert ref["books"][k]["test_mean"] == full["references"][k]["test_mean"], k
+            assert ref["books"][k]["chosen"] == full["references"][k]["chosen"], k
+        assert ref["books"]["random"]["test_mean"] == full["oracle_test_mean"]
+        assert "chosen" not in ref["books"]["random"]
+        assert ref["lambda"] == full["lambda"] == 0.0 and ref["test_dates"] == full["test_dates"]
+        assert ref["n_tradable_mean"] == full["n_tradable_mean"]
+        for k in control.NULLREF_BOOKS:
+            by_date = ref["books"][k]["by_date"]
+            assert len(by_date) == len(ctx.dates) - 20
+            assert float(np.mean(by_date)) == pytest.approx(ref["books"][k]["test_mean"], abs=1e-15)
+        assert (ref["check"], ref["plant"], ref["ic"], ref["stocks"], ref["train"], ref["run"]) == \
+            ("nullref", "P1", 0.0, stocks, 12, run)
+        assert ref["provenance"]["check"] == "nullref" and "git" in ref["provenance"] and "seconds" in ref
+        path = control.path_1a("P1", 0.0, stocks, 12, run, "score-rank", None, "nullref")
+        assert path.exists() and json.loads(path.read_text())["books"] == json.loads(json.dumps(ref["books"]))
+        assert "1a-score-rank-nullref" in path.parts
+    # nothing written outside the examination's folder, and nothing with write=False
+    assert {p.name for p in (tmp_path / "results" / "dev-control").iterdir()} == {"1a-score-rank-nullref"}
+    control.run_nullref(300, 23, write=False, ctx=ctx, train=12, test_start=20)
+    assert not control.path_1a("P1", 0.0, 300, 12, 23, "score-rank", None, "nullref").exists()
+
+
+def test_run_nullref_makes_only_the_samples_generator_and_never_the_gp(ctx, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("the GP was called")
+
+    monkeypatch.setattr(control.score, "evolve_score", refuse)
+    monkeypatch.setattr(control, "evolve", refuse)
+    calls = []
+    real = control.make_rng
+    monkeypatch.setattr(control, "make_rng", lambda *a: (calls.append(a), real(*a))[1])
+    control.run_nullref(300, 120, write=False, ctx=ctx, train=12, test_start=20)
+    assert len(calls) == 1 and calls[0][3] == "1a" and calls[0][4:] == (300, 120)
+    # the same generator as the full run's sample
+    calls.clear()
+    control.planted_data(ctx, "P1", 0.0, 300, 120)
+    assert len(calls) == 1 and calls[0][3:] == ("1a", 300, 120)
+
+
+def test_the_examination_paths_and_job_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(control.small, "SMALL_DIR", tmp_path)
+    assert control.part_1a("score-rank", "nullref") == "1a-score-rank-nullref"
+    assert control.path_1a("P1", 0.0, 700, 57, 2119, "score-rank", None, "nullref") == \
+        tmp_path / "results" / "dev-control" / "1a-score-rank-nullref" / "P1" / "ic000" / "n700" / "t57" / "run2119.json"
+    jobs = control.jobs_1a(selection="score-rank", check="nullref")
+    assert len(jobs) == 6000 and len(set(jobs)) == 6000
+    assert {(j[0], j[1], j[3], j[5], j[6], j[7]) for j in jobs} == {("P1", 0.0, 57, "score-rank", None, "nullref")}
+    for s in (50, 300, 700):
+        assert sorted(j[4] for j in jobs if j[2] == s) == list(range(120, 2120))
+    assert len({control.path_1a(*j[:6], j[6], j[7]) for j in jobs}) == 6000
+    two = control.jobs_1a(2, "score-rank", check="nullref")
+    assert len(two) == 6 and {j[4] for j in two} == {120, 121}
+    assert control.jobs_1a(5000, "score-rank", check="nullref") == jobs
+    assert control.jobs_1a(selection="score-rank", plants=("P3",), check="nullref") == []
+    with pytest.raises(ValueError):
+        control.jobs_1a(selection="score-book", check="nullref")
+    # finished runs are skipped; check A's records and the first control's do not count
+    write(control.path_1a("P1", 0.0, 50, 57, 120, "score-rank", None, "nullref"), {})
+    write(control.path_1a("P1", 0.0, 50, 57, 121, "score-rank", None, "null"), {})
+    write(control.path_1a("P1", 0.0, 50, 57, 122, "score-rank"), {})
+    left = control.jobs_1a(selection="score-rank", check="nullref")
+    assert len(left) == 5999 and ("P1", 0.0, 50, 57, 120, "score-rank", None, "nullref") not in left
+    # the other checks' job lists are unchanged
+    assert len(control.jobs_1a(selection="score-rank", check="null")) == 300
+    # every run in one of the array's 20 parts
+    assert {control.shard_of(j, 20) for j in jobs} == set(range(1, 21))
+
+
+def test_run_job_1a_runs_an_examination_job(monkeypatch):
+    seen = []
+    monkeypatch.setattr(control, "run_nullref", lambda *a, **k: seen.append((a, k)) or {"seconds": 1.0})
+    monkeypatch.setattr(control, "run_1a", lambda *a, **k: pytest.fail("run_1a was called"))
+    control.run_job_1a(("P1", 0.0, 300, 57, 120, "score-rank", None, "nullref"))
+    assert seen == [((300, 120), {})]
+    with pytest.raises(ValueError):
+        control.run_job_1a(("P1", 0.0, 300, 57, 120, "score-book", None, "nullref"))
+
+
+def test_the_command_line_needs_score_rank_for_the_examination():
+    from regime_fusion.dev.__main__ import main
+    for command in ("control-1a", "control-report"):
+        with pytest.raises(SystemExit):
+            main([command, "--selection", "score-book", "--check", "nullref"])
+
+
+def fake_nullref(stocks, run, means, spread=0.0):
+    """A hand-made examination record: each book's per-date results have the given mean, spread around it."""
+    dates = [f"2017-{m:02d}-01" for m in range(1, 13)] + [f"2018-{m:02d}-01" for m in range(1, 13)]
+    wiggle = spread * np.tile([1.0, -1.0], 12)
+    books = {k: {"test_mean": float(np.mean(m + wiggle)), "by_date": [float(x) for x in m + wiggle]}
+             for k, m in zip(control.NULLREF_BOOKS, means)}
+    return {"check": "nullref", "plant": "P1", "ic": 0.0, "stocks": stocks, "train": 57, "run": run,
+            "books": books, "test_dates": dates}
+
+
+def nullref_frame(bias=None, skip=None, spread=0.0):
+    rows = []
+    for s in (50, 300, 700):
+        for k in range(120, 2120):
+            if (s, k) == skip:
+                continue
+            sign = (-1) ** k
+            means = [0.001 * sign, 0.002 * sign, 0.0005 * sign, 0.003 * sign]
+            if bias is not None and s == bias[0]:
+                means[control.NULLREF_BOOKS.index(bias[1])] += bias[2]
+            rows.append(control._flat_nullref(fake_nullref(s, k, means, spread)))
+    return pd.DataFrame(rows)
+
+
+def test_the_examination_verdict_on_hand_made_records():
+    lines, table = control.nullref_lines(nullref_frame())
+    assert lines[0] == "Examination of check A (references only, nothing planted): 6,000 of 6,000 runs"
+    assert len(lines) == 14 and lines[-1] == "  Verdict: all 12 inside three standard errors of zero."
+    assert len(table) == 12 and table["inside"].all() and set(table["runs"]) == {2000}
+    assert "  50 stocks, ridge: mean +0.0000% per date, 3 SE 0.0134%, mean/SE +0.00, 2000 runs: inside" in lines
+    # the standard error is over the samples' means, not the per-date results (which here spread widely)
+    _, wide = control.nullref_lines(nullref_frame(spread=0.05))
+    x = np.array([0.002 * (-1) ** k for k in range(120, 2120)])
+    se = x.std(ddof=1) / np.sqrt(2000)
+    row = wide[(wide["stocks"] == 50) & (wide["book"] == "ridge")].iloc[0]
+    assert row["se_pct"] == pytest.approx(100 * se) and row["three_se_pct"] == pytest.approx(300 * se)
+    pd.testing.assert_frame_equal(table, wide, rtol=1e-9, atol=1e-12)
+    # one comparison outside: named, and only it
+    lines, table = control.nullref_lines(nullref_frame(bias=(700, "lightgbm", 0.001)))
+    assert lines[-1] == "  Verdict: outside three standard errors of zero: 700 stocks, LightGBM."
+    assert table["inside"].sum() == 11
+    assert "  700 stocks, LightGBM: mean +0.1000% per date, 3 SE 0.0034%, mean/SE +89.42, 2000 runs: outside" in lines
+    # two outside: both named; a shift inside three standard errors is not named
+    frame = nullref_frame(bias=(50, "random", -0.001))
+    frame.loc[frame["stocks"] == 300, "ridge_test"] += 0.0001         # 2.24 SE: inside
+    frame.loc[frame["stocks"] == 700, "best_single_test"] += 0.001
+    lines, _ = control.nullref_lines(frame)
+    assert lines[-1] == ("  Verdict: outside three standard errors of zero: 50 stocks, random characteristic; "
+                         "700 stocks, best single input.")
+    # an incomplete set, or runs other than 120-2,119, give no verdict
+    lines, _ = control.nullref_lines(nullref_frame(skip=(300, 1000)))
+    assert lines[0].endswith("5,999 of 6,000 runs") and lines[-1].startswith("  No verdict: 5,999 of 6,000 runs")
+    assert not any("Verdict" in line for line in lines)
+    frame = nullref_frame()
+    frame.loc[(frame["stocks"] == 50) & (frame["run"] == 120), "run"] = 2120
+    lines, _ = control.nullref_lines(frame)
+    assert lines[-1].startswith("  No verdict: 6,000 of 6,000 runs")
+
+
+def test_the_examination_report_writes_its_two_tables(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(control.small, "SMALL_DIR", tmp_path / "small")
+    monkeypatch.setenv("RFGP_DATA_DIR", str(tmp_path / "data"))
+    assert control.report_check("score-rank", "nullref") == {}
+    text = capsys.readouterr().out
+    assert "0 of 6,000 runs" in text and "No verdict" in text
+    assert not (tmp_path / "small" / "results" / "control_1a_score_rank_nullref.csv").exists()
+    for s in (50, 300, 700):
+        for k in range(120, 130):
+            sign = (-1) ** k
+            write(control.path_1a("P1", 0.0, s, 57, k, "score-rank", None, "nullref"),
+                  fake_nullref(s, k, [0.001 * sign, 0.002 * sign, 0.0005 * sign, 0.003 * sign + 0.001], spread=0.01))
+    out = control.report_check("score-rank", "nullref")
+    text = capsys.readouterr().out
+    assert "check 'nullref', version 'score-rank': 30 runs found" in text and "30 of 6,000 runs" in text
+    assert "No verdict: 30 of 6,000 runs" in text and "Verdict:" not in text
+    assert "date" not in out["nullref"].columns and "2017-01-01" not in text    # the per-date table is not printed
+    table = pd.read_csv(tmp_path / "small" / "results" / "control_1a_score_rank_nullref.csv")
+    assert len(table) == 12 and table["book"].tolist() == list(control.NULLREF_BOOKS) * 3
+    dates = pd.read_csv(tmp_path / "small" / "results" / "control_1a_score_rank_nullref_dates.csv")
+    assert len(dates) == 72 and dates.groupby("stocks").size().tolist() == [24, 24, 24]
+    first = dates.iloc[0]
+    assert first["date"] == "2017-01-01" and first["runs"] == 10
+    # per date: the mean over the samples of that date's result, and its standard error (in %)
+    x = np.array([0.003 * (-1) ** k + 0.001 + 0.01 for k in range(120, 130)])
+    assert first["random_mean_pct"] == pytest.approx(100 * x.mean())
+    assert first["random_se_pct"] == pytest.approx(100 * x.std(ddof=1) / np.sqrt(10))
+    # the examination's records are not check A's, nor the first control's
+    control.report_check("score-rank", "null")
+    assert "0 runs found" in capsys.readouterr().out
+    control.report("score-rank")
+    assert "0 runs found" in capsys.readouterr().out
+    with pytest.raises(ValueError):
+        control.report_check("score-book", "nullref")

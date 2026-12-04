@@ -78,7 +78,9 @@ IC_TOLERANCE_1B = 0.002
 
 # The two checks before WRDS (docs/E10_S1_CHECKS_PLAN.md). "null": nothing planted, fresh samples (runs 20-119 of
 # the 81-date cells). "rare": long samples whose market state is on about a fifth of the time, in long spells.
-CHECKS = ("null", "rare")
+# "nullref" (docs/E10_S1_EXAMINATION_PLAN.md): the examination of check A, the references and the random-characteristic
+# book only (no GP), nothing planted, runs 120-2,119 of check A's three cells, results kept per date.
+CHECKS = ("null", "rare", "nullref")
 CHECK_RUNS = 100                            # runs per cell of a check (fewer with ``--runs``)
 NULL_FIRST_RUN = 20                         # the first control used runs 0-19
 NULL_CELLS = [("P1", 0.0, s, 57) for s in SIZES]
@@ -89,6 +91,12 @@ STATES = ("balanced", "rare")
 RARE_FIRST_ON = 0.2                         # the first date is on with this probability
 RARE_ON_TO_OFF = 4 / 63                     # an on-spell lasts 15.75 dates on average
 RARE_OFF_TO_ON = 1 / 63                     # an off-spell lasts 63 dates on average
+NULLREF_SELECTION = "score-rank"            # the examination's only version (its folder: 1a-score-rank-nullref)
+NULLREF_FIRST_RUN = 120                     # check A used runs 20-119
+NULLREF_RUNS = 2000                         # runs per cell (fewer with ``--runs``)
+NULLREF_BOOKS = (*REFERENCES, "random")     # "random": the top fifth by the planted characteristic, unlinked at IC 0
+NULLREF_LABELS = {**REFERENCE_LABELS, "random": "random characteristic"}
+NULLREF_SE = 3                              # inside: |mean| at most three standard errors
 
 
 def ic_label(ic: float) -> str:
@@ -525,6 +533,47 @@ def on_spells(state: np.ndarray) -> int:
     return int(on[:1].sum() + (on[1:] & ~on[:-1]).sum())
 
 
+def run_nullref(stocks: int, run_number: int, write: bool = True, *, ctx: e9.Context | None = None,
+                train: int = 57, test_start: int = TEST_START) -> dict[str, Any]:
+    """One sample of the examination of check A (docs/E10_S1_EXAMINATION_PLAN.md): P1 at IC 0, the three reference
+    learners and the random-characteristic book (the oracle's book, which at IC 0 has no link with the returns),
+    computed exactly as ``run_1a`` computes them, with each book's result kept per test date. The GP is not run and
+    its generator is not made, so the sample's generator is the only one. ``ctx``, ``train`` and ``test_start`` are
+    for tests."""
+    started = time.perf_counter()
+    config = load_config()
+    ctx = e9.context("small") if ctx is None else ctx
+    data = planted_data(ctx, "P1", 0.0, stocks, run_number)
+    inputs, returns, tradable, positions = data["inputs"], data["returns"], data["tradable"], data["positions"]
+    n_dates = len(returns)
+    train_pos, test_pos = np.arange(train), np.arange(test_start, n_dates)
+    zero_cost = np.zeros_like(returns)
+    later = e9.BookMarket(returns[test_pos], zero_cost[test_pos], e9.LOW, e9.HIGH)
+    test_tradable = tradable[test_pos]
+
+    def book(signal: np.ndarray) -> dict[str, Any]:
+        gross = later.gross(signal)
+        return {"test_mean": float(gross.mean()), "by_date": [float(x) for x in gross]}
+
+    books = {}
+    for name, found in _reference_scores(inputs, returns, train_pos, test_pos).items():
+        books[name] = {**book(top_book(found["score"], test_tradable)), "chosen": found["chosen"]}
+    books["random"] = book(oracle_signal("P1", data["g"][test_pos], test_tradable))
+    record = {
+        "campaign": CAMPAIGN, "part": "1a", "check": "nullref", "plant": "P1", "ic": 0.0, "stocks": stocks,
+        "train": train, "run": run_number, "selection": NULLREF_SELECTION, "lambda": data["lambda"],
+        "n_tradable_mean": float(tradable.sum(axis=1).mean()), "books": books,
+        "test_dates": [d.strftime("%Y-%m-%d") for d in ctx.dates[positions[test_pos]]],
+        "seconds": round(time.perf_counter() - started, 2),
+    }
+    record["provenance"] = provenance.collect(
+        config, experiment=CAMPAIGN, part="1a", plant="P1", ic=0.0, stocks=stocks, train=train, run=run_number,
+        selection=NULLREF_SELECTION, check="nullref")
+    if write:
+        provenance.write(path_1a("P1", 0.0, stocks, train, run_number, NULLREF_SELECTION, None, "nullref"), record)
+    return record
+
+
 def jobs_1a(runs: int | None = None, selection: str = "fitness", plants=None, ics=None, long: bool = False,
             check: str | None = None) -> list[tuple]:
     """Unfinished runs as (plant, ic, stocks, train, run), with the selection added when it is not "fitness".
@@ -535,14 +584,21 @@ def jobs_1a(runs: int | None = None, selection: str = "fitness", plants=None, ic
     IC 0 with 50, 300 and 700 stocks and 57 training dates, runs 20-119; "rare" the seven cells of ``RARE_CELLS``
     with 700 stocks and 315 dates, runs 0-99 at IC 0 and 0.05 and 0-39 at 0.03 and 0.10. ``runs`` (default all)
     then takes the first runs of each cell; ``plants`` (default P1 for "null", P3 and P4 for "rare") and ``ics``
-    filter as usual."""
+    filter as usual. "nullref" (selection "score-rank" only) has the cells of "null" with runs 120-2,119."""
     wanted = None if ics is None else {float(i) for i in ics}
     if check is not None:
         if long:
             raise ValueError("a check cannot be combined with the long samples")
         part_1a(selection, check)
         limit = CHECK_RUNS if runs is None else runs
-        if check == "null":
+        if check == "nullref":
+            if selection != NULLREF_SELECTION:
+                raise ValueError(f"the examination runs with selection {NULLREF_SELECTION!r} only")
+            plants = ("P1",) if plants is None else plants
+            count = NULLREF_RUNS if runs is None else min(runs, NULLREF_RUNS)
+            cells = [(p, ic, s, t, None, range(NULLREF_FIRST_RUN, NULLREF_FIRST_RUN + count))
+                     for (p, ic, s, t) in NULL_CELLS]
+        elif check == "null":
             plants = ("P1",) if plants is None else plants
             cells = [(p, ic, s, t, None, range(NULL_FIRST_RUN, NULL_FIRST_RUN + min(limit, CHECK_RUNS)))
                      for (p, ic, s, t) in NULL_CELLS]
@@ -575,7 +631,13 @@ def shard_of(job: tuple, parts: int) -> int:
 
 def run_job_1a(job: tuple) -> str:
     """Run a job of ``jobs_1a``: 5 elements (plant, ic, stocks, train, run), 6 with the selection, 7 with the dates,
-    8 with the check."""
+    8 with the check. A "nullref" job runs ``run_nullref``."""
+    if len(job) > 7 and job[7] == "nullref":
+        plant, ic, stocks, train, run_number, selection, dates, _ = job
+        if (plant, ic, train, selection, dates) != ("P1", 0.0, 57, NULLREF_SELECTION, None):
+            raise ValueError(f"not a job of the examination: {job}")
+        record = run_nullref(stocks, run_number)
+        return f"{job}: references only, {record['seconds']:.1f} s"
     kwargs = {"check": job[7]} if len(job) > 7 else {}
     record = run_1a(*job[:5], selection=job[5] if len(job) > 5 else "fitness", dates=job[6] if len(job) > 6 else None,
                     **kwargs)
@@ -973,20 +1035,103 @@ def rare_lines(frame: pd.DataFrame) -> tuple[list[str], pd.DataFrame, pd.DataFra
     return lines, table, spells
 
 
+NULLREF_TOTAL = len(NULL_CELLS) * NULLREF_RUNS    # 6,000
+
+
+def _flat_nullref(r: dict) -> dict:
+    """An examination record as one row: the cell, the run, and each book's mean and per-date results."""
+    row = {"stocks": r["stocks"], "train": r["train"], "run": r["run"], "test_dates": list(r["test_dates"])}
+    for k in NULLREF_BOOKS:
+        row[f"{k}_test"], row[f"{k}_by_date"] = r["books"][k]["test_mean"], list(r["books"][k]["by_date"])
+    return row
+
+
+def nullref_lines(frame: pd.DataFrame) -> tuple[list[str], pd.DataFrame]:
+    """The examination's rule (docs/E10_S1_EXAMINATION_PLAN.md): in each of the three cells and for each of the four
+    books, the mean over the samples of a sample's mean test result (x) against three standard errors (the standard
+    deviation of the x, divisor n - 1, over the square root of n). Nothing is pooled across cells. A verdict only
+    with exactly runs 120-2,119 in each cell; it names each comparison outside and no consequence."""
+    n = len(frame)
+    lines = [f"Examination of check A (references only, nothing planted): {n:,} of {NULLREF_TOTAL:,} runs"]
+    runs = set(range(NULLREF_FIRST_RUN, NULLREF_FIRST_RUN + NULLREF_RUNS))
+    complete = n == NULLREF_TOTAL
+    outside, rows = [], []
+    for (_, _, s, t) in NULL_CELLS:
+        g = frame[(frame["stocks"] == s) & (frame["train"] == t)] if n else frame
+        complete &= len(g) == NULLREF_RUNS and set(g["run"].astype(int)) == runs
+        for k in NULLREF_BOOKS:
+            label = f"{s} stocks, {NULLREF_LABELS[k]}"
+            mean, se = _mean_se(g[f"{k}_test"]) if len(g) else (float("nan"), float("nan"))
+            if not math.isfinite(se):
+                lines.append(f"  {label}: {len(g)} runs, too few to judge")
+                outside.append(label)
+                rows.append({"stocks": s, "train": t, "book": k, "runs": len(g), "mean_pct": 100 * mean,
+                             "se_pct": 100 * se, "three_se_pct": 100 * NULLREF_SE * se,
+                             "mean_over_se": float("nan"), "inside": False})
+                continue
+            inside = abs(mean) <= NULLREF_SE * se
+            ratio = mean / se if se > 0 else float("nan")
+            if not inside:
+                outside.append(label)
+            lines.append(f"  {label}: mean {100 * mean:+.4f}% per date, 3 SE {100 * NULLREF_SE * se:.4f}%, "
+                         f"mean/SE {ratio:+.2f}, {len(g)} runs: {'inside' if inside else 'outside'}")
+            rows.append({"stocks": s, "train": t, "book": k, "runs": len(g), "mean_pct": 100 * mean, "se_pct": 100 * se,
+                         "three_se_pct": 100 * NULLREF_SE * se, "mean_over_se": ratio, "inside": inside})
+    if not complete:
+        lines.append(f"  No verdict: {n:,} of {NULLREF_TOTAL:,} runs (runs {NULLREF_FIRST_RUN}-"
+                     f"{NULLREF_FIRST_RUN + NULLREF_RUNS - 1} in each cell are needed).")
+    elif outside:
+        lines.append(f"  Verdict: outside three standard errors of zero: {'; '.join(outside)}.")
+    else:
+        lines.append(f"  Verdict: all {len(NULL_CELLS) * len(NULLREF_BOOKS)} inside three standard errors of zero.")
+    return lines, pd.DataFrame(rows)
+
+
+def nullref_dates(frame: pd.DataFrame) -> pd.DataFrame:
+    """Per cell and test date, each book's mean result over the samples and its standard error (in % per date);
+    not part of the rule, kept for an examination of the harness."""
+    rows = []
+    for (s, t), g in frame.groupby(["stocks", "train"], sort=True):
+        dates = g["test_dates"].iloc[0]
+        if any(list(d) != dates for d in g["test_dates"]):
+            raise ValueError(f"the samples of {s} stocks do not share their test dates")
+        values = {k: np.array(g[f"{k}_by_date"].tolist(), dtype=float) for k in NULLREF_BOOKS}
+        for i, date in enumerate(dates):
+            row = {"stocks": s, "train": t, "date": date, "runs": len(g)}
+            for k in NULLREF_BOOKS:
+                mean, se = _mean_se(values[k][:, i])
+                row[f"{k}_mean_pct"], row[f"{k}_se_pct"] = 100 * mean, 100 * se
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def report_check(selection: str = "score-rank", check: str = "null") -> dict[str, pd.DataFrame]:
     """Print and write the report of a check (docs/E10_S1_CHECKS_PLAN.md) on whatever runs exist; its tables go
-    to ``control_<part>.csv`` (and ``..._spells.csv`` for the rare state's detection by on-spells)."""
+    to ``control_<part>.csv`` (and ``..._spells.csv`` for the rare state's detection by on-spells, ``..._dates.csv``
+    for the examination's per-date results, which are written but not printed)."""
     if check not in CHECKS:
         raise ValueError(f"unknown check {check!r}")
+    if check == "nullref" and selection != NULLREF_SELECTION:
+        raise ValueError(f"the examination runs with selection {NULLREF_SELECTION!r} only")
     part = part_1a(selection, check)
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", 40)
     records = _records(small.SMALL_DIR / "results" / CAMPAIGN / part)
     print(f"Control 1A, check {check!r}, version {selection!r}: {len(records)} runs found")
-    frame = pd.DataFrame([_flat_check(r) for r in records])
     out: dict[str, pd.DataFrame] = {}
     stem = small.SMALL_DIR / "results" / f"control_{part.replace('-', '_')}"
     stem.parent.mkdir(parents=True, exist_ok=True)
+    if check == "nullref":
+        frame = pd.DataFrame([_flat_nullref(r) for r in records])
+        lines, table = nullref_lines(frame)
+        print("\n".join(lines))
+        if frame.empty:
+            return out
+        out["nullref"], out["nullref_dates"] = table, nullref_dates(frame)
+        table.to_csv(stem.with_name(stem.name + ".csv"), index=False)
+        out["nullref_dates"].to_csv(stem.with_name(stem.name + "_dates.csv"), index=False)
+        return out
+    frame = pd.DataFrame([_flat_check(r) for r in records])
     if check == "null":
         if frame.empty:
             print(f"Check A (nothing planted): 0 of {NULL_TOTAL} runs\n  No verdict: 0 of {NULL_TOTAL} runs.")
@@ -1013,5 +1158,5 @@ def report_check(selection: str = "score-rank", check: str = "null") -> dict[str
     return out
 
 
-__all__ = ["CELLS_1A", "CELLS_P4", "CELLS_LONG", "planted_data", "run_1a", "jobs_1a", "run_job_1a", "run_1b", "jobs_1b",
-           "run_job_1b", "report", "report_check"]
+__all__ = ["CELLS_1A", "CELLS_P4", "CELLS_LONG", "planted_data", "run_1a", "run_nullref", "jobs_1a", "run_job_1a", "run_1b",
+           "jobs_1b", "run_job_1b", "report", "report_check"]
