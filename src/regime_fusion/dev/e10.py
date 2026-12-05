@@ -180,25 +180,58 @@ def ensemble_book(models_by_year: dict[int, list[S.ScoreModel]], ctx: e9.Context
 
 # ---------------------------------------------------------------------------------------------- records
 def load_records(universe: str, rungs=tuple(RUNGS)) -> dict[str, list[dict]]:
+    """Per rung folder, its records, each with ``_where``: the (universe, rung, year, run) its path names."""
     out = {}
     for rung in rungs:
         files = sorted((e9.universe_dir(universe) / "results" / CAMPAIGN / rung).glob("*/run*.json"))
-        recs = [json.loads(p.read_text()) for p in files if not p.name.endswith(".provenance.json")]
+        recs = []
+        for p in files:
+            if p.name.endswith(".provenance.json"):
+                continue
+            rec = json.loads(p.read_text())
+            rec["_where"] = (universe, rung, int(p.parent.name), int(p.stem[3:]))
+            recs.append(rec)
         if recs:
             out[rung] = recs
     return out
 
 
+def _dates(ctx: e9.Context, positions: np.ndarray) -> list[str]:
+    return [d.strftime("%Y-%m-%d") for d in ctx.dates[positions]]
+
+
 def check_record(record: dict, ctx: e9.Context) -> S.ScoreModel:
-    """The record's model, after checking that its test dates are the fold's and that the model's rebuilt test
-    scores have the record's digest (a ValueError otherwise)."""
-    rung, year, number = record["rung"], int(record["year"]), int(record["run"])
-    test = e9.folds(ctx.dates)[year][1]
-    if [d.strftime("%Y-%m-%d") for d in ctx.dates[test]] != record["test_dates"]:
-        raise ValueError(f"E10 {rung} {year} run {number}: the record's test dates are not the fold's")
+    """The record's model, after checking (a ValueError otherwise) that the record is what its place says
+    (``_where``, set by ``load_records``: universe, rung, year and run), that it was made with the plan's
+    settings (campaign, budget, rank fitness, band 20/40, the rung's IF inputs), that its training and test
+    dates are the fold's, that the model is within the size limits (and has no IF in D1), and that the model's
+    rebuilt test scores have the record's digest. The digest is written by the same process that writes the
+    model, so it guards against accidental edits and code drift (a model that no longer scores as it did),
+    not against deliberate changes."""
+    rung, year, number = record.get("rung"), int(record.get("year", -1)), int(record.get("run", -1))
+    label = f"E10 {rung} {year} run {number}"
+    where = record.get("_where")
+    if where is not None and tuple(where) != (record.get("universe"), rung, year, number):
+        raise ValueError(f"{label}: the record does not match its place {tuple(where)}")
+    if rung not in RUNGS or year not in TEST_YEARS or not 0 <= number < RUNS:
+        raise ValueError(f"{label}: not a run of the plan")
+    expected = {"campaign": CAMPAIGN, "budget": dict(BUDGET), "fitness_kind": FITNESS,
+                "band": {"enter": ENTER, "leave": LEAVE}, "if_inputs": list(RUNGS[rung])}
+    for key, value in expected.items():
+        if record.get(key) != value:
+            raise ValueError(f"{label}: {key} is {record.get(key)!r}, not the plan's {value!r}")
+    train, test = e9.folds(ctx.dates)[year]
+    if _dates(ctx, train) != record.get("train_dates"):
+        raise ValueError(f"{label}: the record's training dates are not the fold's")
+    if _dates(ctx, test) != record.get("test_dates"):
+        raise ValueError(f"{label}: the record's test dates are not the fold's")
     model = S.ScoreModel.from_record(record["tree"])
+    if not S.within_limits(model):
+        raise ValueError(f"{label}: the model breaks the size limits")
+    if not RUNGS[rung] and any(n[0] in ("IFS", "COND") for t in (model.fusion, *model.branches.values()) for n in t):
+        raise ValueError(f"{label}: a {rung} model holds IF")
     if scores_digest(_test_scores(model, ctx, test, rung)) != record["test_scores_sha256"]:
-        raise ValueError(f"E10 {rung} {year} run {number}: the rebuilt test scores differ from the record's digest")
+        raise ValueError(f"{label}: the rebuilt test scores differ from the record's digest")
     return model
 
 
@@ -218,14 +251,37 @@ def completeness(records: list[dict], runs: int = RUNS, years=TEST_YEARS) -> tup
     return (not problems), "; ".join(problems)
 
 
+def ridge_check(fresh: pd.DataFrame | None, saved: pd.DataFrame | None) -> str | None:
+    """None if the recomputed banded ridge book equals the saved one (same dates, columns and missing entries,
+    every value within 1e-12); otherwise why not."""
+    if fresh is None or saved is None:
+        return "banded ridge is missing"
+    if not fresh.index.equals(saved.index):
+        return "the recomputed banded ridge has other dates than the saved one"
+    if list(fresh.columns) != list(saved.columns):
+        return "the recomputed banded ridge has other columns than the saved one"
+    a, b = fresh.to_numpy(dtype=float), saved.to_numpy(dtype=float)
+    if not np.array_equal(np.isnan(a), np.isnan(b)):
+        return "the recomputed and the saved banded ridge have missing values in different places"
+    worst = float(np.nanmax(np.abs(a - b))) if np.isfinite(a).any() else 0.0
+    if not worst <= 1e-12:
+        return f"the recomputed banded ridge differs from the saved one by up to {worst:.2e}"
+    return None
+
+
 # ---------------------------------------------------------------------------------------------- the marks
-def marks(d1: pd.DataFrame | None, ridge: pd.DataFrame | None, complete: bool, reason: str = "") -> dict[str, Any]:
+def marks(d1: pd.DataFrame | None, ridge: pd.DataFrame | None, complete: bool, reason: str = "",
+          ridge_problem: str | None = None) -> dict[str, Any]:
     """The plan's two marks on D1's ensemble book and banded ridge, over the dates of 2015-2018. Turnover: the
-    mean per date, at most 0.1700. Net: D1's mean net per date times 12.6 less ridge's, at least -1.00 point. A
-    verdict needs a complete set of D1 records and the same dates on both sides; otherwise "No verdict"."""
+    mean per date, at most 0.1700. Net: D1's mean net per date times 12.6 less ridge's, at least -1.00 point.
+    Both are compared with a slack of ``TOLERANCE`` (1e-12) for floating-point rounding only (the mean of a
+    hundred 0.17s is 0.17000000000000004). A verdict needs a complete set of D1 records and the same dates on
+    both sides; otherwise "No verdict" (``verdict`` False). If banded ridge as saved is not reproduced
+    (``ridge_problem``, from ``ridge_check``), the net mark has no verdict (``net_met`` None, why in
+    ``net_reason``)."""
     out: dict[str, Any] = {"verdict": False, "reason": "", "dates": np.nan, "turnover": np.nan,
                            "turnover_met": None, "d1_net": np.nan, "ridge_net": np.nan, "difference": np.nan,
-                           "net_met": None}
+                           "net_met": None, "net_reason": ""}
     if not complete:
         out["reason"] = f"D1's records are not exactly runs 0-{RUNS - 1} in each test year ({reason})"
         return out
@@ -242,6 +298,8 @@ def marks(d1: pd.DataFrame | None, ridge: pd.DataFrame | None, complete: bool, r
     out.update(verdict=True, dates=int(len(a)), turnover=turnover, turnover_met=bool(turnover <= TURNOVER_MARK + TOLERANCE),
                d1_net=d1_net, ridge_net=ridge_net, difference=d1_net - ridge_net,
                net_met=bool(d1_net - ridge_net >= NET_MARK - TOLERANCE))
+    if ridge_problem is not None:
+        out.update(net_met=None, net_reason=f"banded ridge as saved is not reproduced ({ridge_problem})")
     return out
 
 
@@ -252,10 +310,13 @@ def mark_lines(m: dict[str, Any]) -> list[str]:
     def word(flag):
         return "met" if flag else "not met"
 
-    return [f"  Turnover: D1's mean turnover over the {m['dates']} dates of 2015-2018 is {m['turnover']:.6f} "
-            f"(mark: at most {TURNOVER_MARK:.4f}): {word(m['turnover_met'])}.",
-            f"  Net: D1 {100 * m['d1_net']:.4f}% a year, banded ridge {100 * m['ridge_net']:.4f}%, difference "
-            f"{100 * m['difference']:+.4f} points (mark: at least {100 * NET_MARK:+.2f}): {word(m['net_met'])}."]
+    net = (f"  Net: D1 {100 * m['d1_net']:.4f}% a year, banded ridge {100 * m['ridge_net']:.4f}%, difference "
+           f"{100 * m['difference']:+.4f} points (mark: at least {100 * NET_MARK:+.2f}): {word(m['net_met'])}.")
+    if m["net_met"] is None:
+        net = f"  Net: No verdict: {m['net_reason']}."
+    return [f"  (both marks are compared with a slack of {TOLERANCE:g}, for floating-point rounding only)",
+            f"  Turnover: D1's mean turnover over the {m['dates']} dates of 2015-2018 is {m['turnover']:.6f} "
+            f"(mark: at most {TURNOVER_MARK:.4f}): {word(m['turnover_met'])}.", net]
 
 
 # ---------------------------------------------------------------------------------------------- report
@@ -276,9 +337,11 @@ def _shown(table: pd.DataFrame) -> pd.DataFrame:
 
 
 def report(universe: str) -> pd.DataFrame:
-    """Rebuild every recorded model's test scores (stopping if a digest differs), build each rung's ensemble
-    book and each run number's own book, print E9's table for them and every benchmark, the two marks, and
-    the description outside the marks; write the tables to ``<dir>/results/``."""
+    """Check every record (``check_record``: its place, the plan's settings, its dates and its digest; the
+    report stops at the first that fails), build each rung's ensemble book and each run number's own book
+    (none of D1's unless its set is complete), print E9's table for them and every benchmark, the check that
+    banded ridge as saved is reproduced, the two marks, and the description outside the marks; write the
+    tables to ``<dir>/results/``."""
     config = load_config()
     ctx = e9.context(universe)
     records = load_records(universe)
@@ -292,9 +355,15 @@ def report(universe: str) -> pd.DataFrame:
         for rec in recs:
             models[rung].setdefault(int(rec["year"]), {})[int(rec["run"])] = check_record(rec, ctx)
 
+    complete, reason = completeness(records.get(DECIDING_RUNG, []))
     ensembles, own_rows, notes = {}, [], []
     for rung, by_year in models.items():
         missing = [y for y in TEST_YEARS if y not in by_year]
+        if rung == DECIDING_RUNG and not complete:
+            # nothing of D1's results is built or shown from a partial set
+            notes.append(f"{rung}: not exactly runs 0-{RUNS - 1} in each test year ({reason}), so no book "
+                         f"is built or shown")
+            continue
         if missing:
             notes.append(f"{rung}: no records for {missing}, so no book")
             continue
@@ -327,8 +396,11 @@ def report(universe: str) -> pd.DataFrame:
         print(f"  {note}")
     print(_shown(table).round(2).to_string(index=False))
 
-    complete, reason = completeness(records.get(DECIDING_RUNG, []))
-    m = marks(ensembles.get(DECIDING_RUNG), bench.get(RIDGE), complete, reason)
+    problem = ridge_check(e9.benchmarks(universe, ctx).get(RIDGE), bench.get(RIDGE))
+    print(f"\nBanded ridge recomputed (e9.benchmarks) against the saved e9_benchmarks.csv: "
+          f"{'reproduced (same dates and missing values, every value within 1e-12)' if problem is None else 'NOT reproduced: ' + problem}")
+    m = marks(ensembles.get(DECIDING_RUNG), bench.get(RIDGE), complete, reason, problem)
+    m["ridge_reproduced"] = problem is None
     print("\nThe two marks (D1's ensemble book, 2015-2018; no consequence is drawn here):")
     for line in mark_lines(m):
         print(line)
@@ -383,9 +455,9 @@ def report(universe: str) -> pd.DataFrame:
     table.to_csv(out_dir / "e10_report.csv", index=False)
     own.to_csv(out_dir / "e10_own_books.csv", index=False)
     pd.DataFrame([m]).to_csv(out_dir / "e10_marks.csv", index=False)
-    if ensembles:
-        long = pd.concat({r: f.rename_axis("date") for r, f in ensembles.items()}, names=["rung"]).reset_index()
-        long.to_csv(out_dir / "e10_books.csv", index=False)
+    long = (pd.concat({r: f.rename_axis("date") for r, f in ensembles.items()}, names=["rung"]).reset_index()
+            if ensembles else pd.DataFrame(columns=["rung", "date", "gross", "net", "turnover", "share"]))
+    long.to_csv(out_dir / "e10_books.csv", index=False)
     return table
 
 

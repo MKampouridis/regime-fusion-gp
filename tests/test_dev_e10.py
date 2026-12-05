@@ -78,10 +78,11 @@ def test_the_synthetic_panel_has_the_five_test_years():
     assert len(e10.test_rows(ctx)) == sum(len(t) for _, t in folds.values())
 
 
-def test_a_run_repeats_exactly_and_its_model_gives_back_the_same_scores():
+def test_a_run_repeats_exactly_and_its_model_gives_back_the_same_scores(monkeypatch):
+    monkeypatch.setattr(e10, "BUDGET", TINY)       # check_record wants the plan's budget: here the tiny one
     ctx = long_context()
-    a = e10.run("small", "D3", 2016, 4, write=False, ctx=ctx, budget=TINY)
-    b = e10.run("small", "D3", 2016, 4, write=False, ctx=ctx, budget=TINY)
+    a = e10.run("small", "D3", 2016, 4, write=False, ctx=ctx)
+    b = e10.run("small", "D3", 2016, 4, write=False, ctx=ctx)
     assert same_except_time(a, b)
     for key in ("rung", "year", "run", "budget", "band", "model", "tree", "fitness", "inputs_used", "nodes",
                 "train_dates", "test_dates", "test_scores_sha256", "seconds", "provenance"):
@@ -95,17 +96,67 @@ def test_a_run_repeats_exactly_and_its_model_gives_back_the_same_scores():
     assert e10.scores_digest(scores) == a["test_scores_sha256"]
     assert a["nodes"]["fusion"] <= S.FUSION_NODES and a["nodes"]["FA"] <= S.BRANCH_NODES
     assert a["nodes"]["TA"] <= S.BRANCH_NODES
-    # a changed model or changed test dates are caught
-    tampered = json.loads(json.dumps(a))
-    for node in tampered["tree"]["branches"]["FA"] + tampered["tree"]["branches"]["TA"]:
-        if node[0] == "VAR":
-            node[1] = "fa:roe" if node[1] != "fa:roe" else "fa:leverage"
-    if tampered["tree"] != a["tree"]:
-        with pytest.raises(ValueError, match="digest"):
-            e10.check_record(tampered, ctx)
+    # an accidentally edited model (or code that no longer scores it as it did) and shifted dates are caught;
+    # the digest is written by the same process, so this is no guard against deliberate changes
+    caught = 0
+    for fa in ([["VAR", "fa:roe"]], [["NEG", None], ["VAR", "fa:roe"]]):     # opposite scores: one must differ
+        edited = json.loads(json.dumps(a))
+        edited["tree"] = {"fusion": [["LEAF", "FA"]], "branches": {"FA": fa, "TA": [["VAR", "ta:size"]]},
+                          "fitness": None}
+        other = S.ScoreModel.from_record(edited["tree"]).score(
+            {n: ctx.inputs[n][test] for n in e10.input_names("D3")}, np.isfinite(ctx.hedged[test]))
+        if e10.scores_digest(other) != a["test_scores_sha256"]:
+            caught += 1
+            with pytest.raises(ValueError, match="digest"):
+                e10.check_record(edited, ctx)
+    assert caught >= 1
     moved = dict(a, test_dates=a["test_dates"][1:])
     with pytest.raises(ValueError, match="test dates"):
         e10.check_record(moved, ctx)
+    with pytest.raises(ValueError, match="training dates"):
+        e10.check_record(dict(a, train_dates=a["train_dates"][:-1]), ctx)
+
+
+def test_a_record_is_checked_against_its_place_and_the_plans_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(e9.small, "SMALL_DIR", tmp_path)
+    ctx = long_context()
+    monkeypatch.setattr(e10, "BUDGET", TINY)
+    d2 = e10.run("small", "D2", 2016, 5, ctx=ctx)
+    assert e10.check_record(e10.load_records("small")["D2"][0], ctx).to_record() == d2["tree"]
+    # the same record moved into D1's folder (or under another run number) is refused
+    for rung, name in (("D1", "run05.json"), ("D2", "run06.json")):
+        target = e10.path("small", rung, 2016, int(name[3:5]))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(e10.path("small", "D2", 2016, 5).read_text())
+    loaded = e10.load_records("small")
+    with pytest.raises(ValueError, match="does not match its place"):
+        e10.check_record(loaded["D1"][0], ctx)
+    with pytest.raises(ValueError, match="does not match its place"):
+        e10.check_record([r for r in loaded["D2"] if r["_where"][3] == 6][0], ctx)
+    # relabelled as D1 in place, its IF inputs are not D1's
+    relabelled = dict(d2, rung="D1")
+    with pytest.raises(ValueError, match="if_inputs"):
+        e10.check_record(relabelled, ctx)
+    # a record made with another budget, fitness or band is refused
+    monkeypatch.setattr(e10, "BUDGET", e9.BUDGET)
+    with pytest.raises(ValueError, match="budget"):
+        e10.check_record(d2, ctx)
+    monkeypatch.setattr(e10, "BUDGET", TINY)
+    for key, value in (("fitness_kind", "book"), ("band", {"enter": 0.2, "leave": 0.5}), ("campaign", "dev-e9")):
+        with pytest.raises(ValueError, match=key):
+            e10.check_record(dict(d2, **{key: value}), ctx)
+    with pytest.raises(ValueError, match="not a run of the plan"):
+        e10.check_record(dict(d2, run=20), ctx)
+    # a D1 record whose model holds IF, or a model over the size limits, is refused
+    d1 = e10.run("small", "D1", 2016, 5, write=False, ctx=ctx)
+    with_if = json.loads(json.dumps(d1))
+    with_if["tree"]["fusion"] = [["IFS", None], ["COND", ["GT", "rg:size", 0.0]], ["LEAF", "FA"], ["LEAF", "TA"]]
+    with pytest.raises(ValueError, match="holds IF"):
+        e10.check_record(with_if, ctx)
+    too_big = json.loads(json.dumps(d1))
+    too_big["tree"]["branches"]["FA"] = [["NEG", None]] * 15 + [["VAR", "fa:roe"]]
+    with pytest.raises(ValueError, match="size limits"):
+        e10.check_record(too_big, ctx)
 
 
 def test_the_digest_sees_values_and_missing_entries_but_not_nan_bit_patterns():
@@ -262,7 +313,7 @@ def test_the_ensemble_book_equals_score_market_and_runs_without_a_break_across_y
 
 # ------------------------------------------------------------------------------------------ the marks
 def frames(turnover=0.15, d1_net=0.06, ridge_net=0.05, years=(2014, 2015, 2016, 2017, 2018), per=12):
-    index = pd.DatetimeIndex([pd.Timestamp(y, m, 15) for y in years for m in range(1, per + 1)])
+    index = pd.DatetimeIndex([pd.Timestamp(y, 1, 2) + pd.Timedelta(days=14 * i) for y in years for i in range(per)])
     d1 = pd.DataFrame({"gross": d1_net / e10.PER_YEAR + 0.001, "net": d1_net / e10.PER_YEAR, "turnover": turnover,
                        "share": 0.3}, index=index)
     ridge = pd.DataFrame({"gross": ridge_net / e10.PER_YEAR, "net": ridge_net / e10.PER_YEAR, "turnover": 0.11,
@@ -285,11 +336,32 @@ def test_turnover_mark_at_and_just_above_0_17():
     d1, ridge = frames(turnover=0.1701)
     m = e10.marks(d1, ridge, True)
     assert m["turnover_met"] is False and m["net_met"] is True
-    assert "not met" in e10.mark_lines(m)[0]
+    assert "not met" in e10.mark_lines(m)[1] and "slack of 1e-12" in e10.mark_lines(m)[0]
     # only the main years count: a high turnover in 2014 does not
     d1, ridge = frames(turnover=0.16)
     d1.loc[d1.index.year == 2014, "turnover"] = 0.9
     assert e10.marks(d1, ridge, True)["turnover_met"] is True
+    # why the slack: over 100 dates the mean of 0.17s is 0.17000000000000004, which is 0.1700 unrounded
+    d1, ridge = frames(turnover=0.17, per=25)
+    assert d1[d1.index.year >= 2015]["turnover"].mean() > 0.17
+    assert e10.marks(d1, ridge, True)["turnover_met"] is True
+
+
+def test_an_unreproduced_ridge_gives_no_verdict_on_the_net_mark():
+    d1, ridge = frames()
+    assert e10.ridge_check(ridge, ridge.copy()) is None
+    shifted = ridge.copy()
+    shifted.iloc[3, 1] += 1e-11
+    problem = e10.ridge_check(shifted, ridge)
+    assert problem is not None and "differs" in problem
+    assert e10.ridge_check(ridge.iloc[1:], ridge) is not None
+    holed = ridge.copy()
+    holed.iloc[2, 0] = NAN
+    assert "missing" in e10.ridge_check(holed, ridge)
+    assert e10.ridge_check(None, ridge) is not None
+    m = e10.marks(d1, ridge, True, "", problem)
+    assert m["verdict"] and m["turnover_met"] is True and m["net_met"] is None
+    assert e10.mark_lines(m)[2].startswith("  Net: No verdict: banded ridge as saved is not reproduced")
 
 
 def test_net_mark_at_and_just_below_minus_one_point():
@@ -359,23 +431,31 @@ def fast_bootstrap(monkeypatch):
                         lambda x, rng, mean_block=3, resamples=10_000: original(x, rng, mean_block, 200))
 
 
-def test_the_report_on_a_partial_set_gives_no_verdict(ctx_in, tmp_path, monkeypatch, capsys):
+def test_the_report_on_a_partial_set_gives_no_verdict_and_shows_nothing_of_d1(ctx_in, tmp_path, monkeypatch, capsys):
     e9.save_benchmarks("small")
     fast_bootstrap(monkeypatch)
+    monkeypatch.setattr(e10, "BUDGET", TINY)
     for year in e10.TEST_YEARS:
         for k in (0, 1):
-            e10.run("small", "D1", year, k, ctx=ctx_in, budget=TINY)
-        e10.run("small", "D2", year, 0, ctx=ctx_in, budget=TINY)
-    e10.run("small", "D3", 2015, 0, ctx=ctx_in, budget=TINY)       # a rung without every year has no book
+            e10.run("small", "D1", year, k, ctx=ctx_in)
+        e10.run("small", "D2", year, 0, ctx=ctx_in)
+    e10.run("small", "D3", 2015, 0, ctx=ctx_in)       # a rung without every year has no book
     table = e10.report("small")
     out = capsys.readouterr().out
     assert "No verdict" in out and "D3: no records for [2014, 2016, 2017, 2018], so no book" in out
-    assert "GP D1 ensemble of 2 runs" in set(table["line"]) and "GP D2 ensemble of 1 runs" in set(table["line"])
-    assert "GP D1 own books, mean of 2" in set(table["line"]) and e10.RIDGE in set(table["line"])
+    assert "D1 records (10): 2014: 2, 2015: 2, 2016: 2, 2017: 2, 2018: 2" in out
+    assert "D1: not exactly runs 0-19 in each test year" in out
+    assert "GP D2 ensemble of 1 runs" in set(table["line"]) and e10.RIDGE in set(table["line"])
+    assert not any(line.startswith("GP D1") for line in table["line"])
+    for text in ("E9's rule 1 on D1", "E9's rule 2 on D1", "    D1: first dates"):
+        assert text not in out, text
+    assert "D1 less ridge, banded 20/40: not available" in out and "D2 less D1: not available" in out
+    assert "Banded ridge recomputed (e9.benchmarks) against the saved e9_benchmarks.csv: reproduced" in out
     for name in ("e10_report.csv", "e10_own_books.csv", "e10_marks.csv", "e10_books.csv"):
         assert (tmp_path / "results" / name).exists(), name
     own = pd.read_csv(tmp_path / "results" / "e10_own_books.csv")
-    assert sorted(zip(own["rung"], own["run"])) == [("D1", 0), ("D1", 1), ("D2", 0)]
+    assert sorted(zip(own["rung"], own["run"])) == [("D2", 0)]
+    assert set(pd.read_csv(tmp_path / "results" / "e10_books.csv")["rung"]) == {"D2"}
     # a record whose model no longer gives its digest stops the report
     file = e10.path("small", "D1", 2016, 1)
     record = json.loads(file.read_text())
@@ -388,13 +468,14 @@ def test_the_report_on_a_partial_set_gives_no_verdict(ctx_in, tmp_path, monkeypa
 def test_the_report_on_a_complete_set_applies_the_marks(ctx_in, tmp_path, monkeypatch, capsys):
     e9.save_benchmarks("small")
     fast_bootstrap(monkeypatch)
-    budget = {"population": 6, "generations": 0}
+    monkeypatch.setattr(e10, "BUDGET", {"population": 6, "generations": 0})   # the "plan's" budget in this test
     for year in e10.TEST_YEARS:
         for k in range(e10.RUNS):
-            e10.run("small", "D1", year, k, ctx=ctx_in, budget=budget)
+            e10.run("small", "D1", year, k, ctx=ctx_in)
     table = e10.report("small")
     out = capsys.readouterr().out
     assert "No verdict" not in out and "Turnover: D1's mean turnover over the" in out and "Net: D1" in out
+    assert "against the saved e9_benchmarks.csv: reproduced" in out
     assert "GP D1 ensemble of 20 runs" in set(table["line"])
     saved = pd.read_csv(tmp_path / "results" / "e10_marks.csv")
     assert bool(saved["verdict"].iloc[0])
@@ -410,6 +491,23 @@ def test_the_report_on_a_complete_set_applies_the_marks(ctx_in, tmp_path, monkey
     for text in ("E9's rule 1 on D1", "E9's rule 2 on D1", "D1 less ridge, banded 20/40", "first dates",
                  "inputs most often used", "three D1 models"):
         assert text in out, text
+    # records made with another budget stop the report
+    monkeypatch.setattr(e10, "BUDGET", e9.BUDGET)
+    with pytest.raises(ValueError, match="budget"):
+        e10.report("small")
+    # a saved banded ridge that the code no longer reproduces leaves the net mark without a verdict
+    monkeypatch.setattr(e10, "BUDGET", {"population": 6, "generations": 0})
+    file = tmp_path / "results" / "e9_benchmarks.csv"
+    saved_bench = pd.read_csv(file)
+    rows = saved_bench["benchmark"] == e10.RIDGE
+    saved_bench.loc[rows, "net"] = saved_bench.loc[rows, "net"] + 1e-6
+    saved_bench.to_csv(file, index=False)
+    e10.report("small")
+    out = capsys.readouterr().out
+    assert "NOT reproduced: the recomputed banded ridge differs from the saved one" in out
+    assert "Net: No verdict: banded ridge as saved is not reproduced" in out and "Turnover: D1's" in out
+    marks_saved = pd.read_csv(tmp_path / "results" / "e10_marks.csv")
+    assert not bool(marks_saved["ridge_reproduced"].iloc[0]) and pd.isna(marks_saved["net_met"].iloc[0])
 
 
 def test_the_report_needs_the_saved_benchmarks(ctx_in):
