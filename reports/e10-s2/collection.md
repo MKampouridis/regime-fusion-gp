@@ -18,3 +18,9 @@ Test elements (2871903): element 1 on compute-1-39 (708 s, 8 runs), element 2 on
 | job id | command (exact) | submitted (UTC) | commit on CERES | by |
 |---|---|---|---|---|
 | 2871911 | `qsub -t 3-30 -tc 28 -v ARGS="--universe small" scripts/ceres/e10.sge` | 2026-12-05 12:28:43 | b978b4e | Claude (Opus) |
+
+Main array (2871911): ended 12:56:55 UTC 5 Dec (last element, `qacct`); 28 elements, all `failed` 0 and `exit_status` 0; 28 logs, none with `Traceback`, `Error` or `Killed`. 300 records under `dev-e10`, 20 in each rung and year (D1, D2, D3 × 2014–2018). Control folders unchanged (1,720, 300, 6,000, 460). The rsync brought the 300 records to this server.
+
+Report (this server, 5 Dec, main at 8e45548, `src` identical to b978b4e): `PYTHONPATH=src nice -n 19 .venv/bin/python -m regime_fusion.dev e10-report --universe small`, exit 0; stderr only the `Mean of empty slice` RuntimeWarning that E9's report also prints. Output in `e10_report.txt`; tables `e10_marks.csv`, `e10_report.csv`, `e10_books.csv`, `e10_own_books.csv` copied from `~/rfgp-small/results/`. Banded ridge reproduced within 1e-12. Every record passed `check_record` (the report stops otherwise).
+
+The two marks, as printed: turnover 0.198908 (mark at most 0.1700): NOT MET; net D1 3.9357% a year against banded ridge 5.2632%, difference −1.3275 points (mark at least −1.00): NOT MET. Recomputed separately from `e10_books.csv` and `e9_benchmarks.csv` (Opus): 49 dates, the same as ridge's; turnover 0.198908; difference −1.3275 points. No consequence is drawn here: Fable's reading, then Michael.

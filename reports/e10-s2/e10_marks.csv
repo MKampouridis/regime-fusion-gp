@@ -1,0 +1,2 @@
+verdict,reason,dates,turnover,turnover_met,d1_net,ridge_net,difference,net_met,net_reason,ridge_reproduced
+True,,49,0.19890810354525781,False,0.03935709850817206,0.05263212196585798,-0.01327502345768592,False,,True

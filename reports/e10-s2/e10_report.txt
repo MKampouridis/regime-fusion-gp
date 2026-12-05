@@ -1,0 +1,91 @@
+E10 S2, small caps: the scoring GP (rank fitness), banded 20/40 books, hedged, tiered costs, test years 2015-2018 (by-year net sums in %; 2014 is an extra year)
+  D1 records (100): 2014: 20, 2015: 20, 2016: 20, 2017: 20, 2018: 20
+  D2 records (100): 2014: 20, 2015: 20, 2016: 20, 2017: 20, 2018: 20
+  D3 records (100): 2014: 20, 2015: 20, 2016: 20, 2017: 20, 2018: 20
+                                      line  gross %/yr  net %/yr  sharpe_net  turnover  share_held  net_2015  net_2016  net_2017  net_2018  net_2014_extra
+                 GP D1 ensemble of 20 runs        6.01      3.94        0.88      0.20        0.28      4.02     13.65     -1.68     -0.69            3.83
+               GP D1 own books, mean of 20        4.34      1.14        0.26      0.32        0.27      0.41      9.42     -2.88     -2.52            1.83
+             GP D1 own books, lowest of 20        1.92     -2.02       -0.60      0.19        0.25     -5.45      0.94     -8.72     -6.81           -3.88
+            GP D1 own books, highest of 20        6.85      4.29        1.01      0.61        0.28      4.48     12.96      2.67      4.51            5.22
+                 GP D2 ensemble of 20 runs        4.83      2.38        0.54      0.20        0.27      0.19     11.75      0.97     -3.65            3.53
+               GP D2 own books, mean of 20        5.24      1.06        0.25      0.33        0.24     -1.04      9.81     -1.41     -3.24            0.53
+             GP D2 own books, lowest of 20        3.19     -1.55       -0.37      0.26        0.15     -7.12      2.75    -14.03     -8.50           -4.03
+            GP D2 own books, highest of 20        9.98      4.40        0.97      0.44        0.27      3.98     12.74      5.77      2.21            3.86
+                 GP D3 ensemble of 20 runs        6.12      4.02        0.91      0.20        0.28      2.17     13.78     -0.24     -0.09            4.32
+               GP D3 own books, mean of 20        4.64      0.85        0.23      0.34        0.25     -0.23      9.22     -1.18     -4.50            1.46
+             GP D3 own books, lowest of 20       -0.37     -4.71       -0.73      0.24        0.16     -6.82      0.68     -8.20    -21.92           -4.08
+            GP D3 own books, highest of 20        7.69      5.32        1.25      0.47        0.29      7.98     14.23      3.24     -0.24            5.38
+     composite (literature signs), rebuilt        5.50      0.19        0.04      0.48        0.20      0.70      2.93     -2.27     -0.63            1.43
+composite (literature signs), banded 20/40        4.55      2.74        0.63      0.17        0.29      3.31      7.01     -0.62      0.95            4.27
+                  past-IC weights, rebuilt        7.23      4.54        0.75      0.27        0.20     10.94     13.67     -3.63     -3.33            0.51
+             past-IC weights, banded 20/40        5.77      4.96        0.87      0.09        0.29      9.99     14.69     -3.59     -1.79            1.39
+        best single factor so far, rebuilt        8.11      3.95        0.76      0.39        0.20      6.96     13.00     -2.80     -1.80            1.71
+   best single factor so far, banded 20/40        7.82      6.24        1.27      0.14        0.29     11.21     15.05     -2.95      0.97            2.84
+                            ridge, rebuilt        6.70      3.11        0.49      0.37        0.20      9.72     14.38     -6.50     -5.49            3.05
+                       ridge, banded 20/40        6.30      5.26        0.91      0.11        0.29     10.67     15.28     -3.49     -2.00            2.83
+                         LightGBM, rebuilt        7.42      1.51        0.25      0.59        0.20      0.98     15.44     -7.80     -2.76           -6.47
+                    LightGBM, banded 20/40        6.67      4.63        0.82      0.20        0.29      5.44     15.73     -3.00     -0.16           -2.39
+
+Banded ridge recomputed (e9.benchmarks) against the saved e9_benchmarks.csv: reproduced (same dates and missing values, every value within 1e-12)
+
+The two marks (D1's ensemble book, 2015-2018; no consequence is drawn here):
+  (both marks are compared with a slack of 1e-12, for floating-point rounding only)
+  Turnover: D1's mean turnover over the 49 dates of 2015-2018 is 0.198908 (mark: at most 0.1700): not met.
+  Net: D1 3.9357% a year, banded ridge 5.2632%, difference -1.3275 points (mark: at least -1.00): not met.
+
+Description, outside the marks
+  Turnover on the first test date of each year (the models change) against the other dates, 2015-2018:
+    D1: first dates 0.3283 (4 dates), other dates 0.1874 (45 dates)
+    D2: first dates 0.4163 (4 dates), other dates 0.1851 (45 dates)
+    D3: first dates 0.3476 (4 dates), other dates 0.1850 (45 dates)
+  Net differences, 2015-2018 (one-sided block-bootstrap p that the first is ahead; mean block 3, 10,000 resamples):
+    D1 less ridge, banded 20/40: -1.33% a year over 49 dates, p = 0.8256
+    D2 less D1: -1.56% a year over 49 dates, p = 0.9751
+    D3 less D1: +0.08% a year over 49 dates, p = 0.4417
+  E9's rule 1 on D1 (skill): result before costs 6.01% a year; one-sided p = 0.0037: holds.
+  E9's rule 2 on D1 (profit): net sum over 2015-2018 15.3%, positive in 2 of 4 years (2015: 4.0%, 2016: 13.6%, 2017: -1.7%, 2018: -0.7%): does not hold.
+
+D1: inputs most often used in the 100 final models: ta:volatility_60 (82), fa:book_price (69), ta:size (64), ta:beta_252 (60), fa:earnings_change (47), fa:accruals (45), ta:mom_12_1 (37), ta:high_52w (32)
+  three D1 models with the best training fitness:
+    test 2014, run 14, fitness 3.115
+      FA: MAX(MAX(fa:sales_price, MUL(fa:cashflow_price, MAX(fa:sales_price, MUL(fa:cashflow_price, fa:cashflow_price)))), MUL(fa:sales_price, fa:cashflow_price))
+      TA: ADD(NEG(ta:volatility_60), SUB(ta:size, MIN(-0.181, ta:volatility_60)))
+      fusion: MIN(WSUM(0.839, TA, TA), MIN(FA, FA))
+    test 2014, run 9, fitness 3.002
+      FA: MIN(fa:sales_price, MIN(fa:sales_price, SUB(MIN(fa:leverage, fa:earnings_change), NEG(MIN(MIN(fa:op_profitability, fa:earnings_change), fa:leverage)))))
+      TA: MUL(SUB(ADD(ta:rev_1m, SUB(ta:high_52w, ta:beta_252)), ta:beta_252), MAX(ta:high_52w, -0.245))
+      fusion: MIN(MIN(TA, FA), MIN(FA, TA))
+    test 2014, run 2, fitness 2.678
+      FA: SUB(ADD(SUB(ADD(fa:earnings_change, fa:cashflow_price), fa:op_profitability), fa:cashflow_price), MIN(fa:cashflow_price, fa:op_profitability))
+      TA: ADD(ADD(ta:beta_252, SUB(ta:size, ta:beta_252)), SUB(ta:size, ta:beta_252))
+      fusion: WSUM(0.682, WSUM(0.682, FA, TA), TA)
+
+D2: inputs most often used in the 100 final models: ta:volatility_60 (83), rg:value_traded (81), rg:size (63), ta:beta_252 (56), fa:book_price (53), fa:earnings_change (40), ta:size (40), fa:accruals (32)
+  three D2 models with the best training fitness:
+    test 2014, run 17, fitness 2.725
+      FA: MIN(NEG(0.138), MIN(SUB(fa:earnings_change, -0.423), IFS(rg:value_traded < -0.994, ADD(fa:accruals, fa:accruals), -0.423)))
+      TA: MAX(MIN(ta:volatility_60, ta:size), MUL(ta:size, ta:volatility_60))
+      fusion: IFS(rg:size < -0.530, TA, FA)
+    test 2014, run 8, fitness 2.682
+      FA: MUL(SUB(ADD(fa:roe, -0.731), fa:sales_price), MAX(ADD(-0.037, ADD(-0.037, fa:accruals)), MIN(fa:earnings_change, -0.037)))
+      TA: SUB(MAX(ta:size, SUB(ta:high_52w, 0.315)), IFS(rg:value_traded < 0.726, ta:volatility_60, ta:size))
+      fusion: MIN(WSUM(0.646, FA, MIN(FA, TA)), TA)
+    test 2014, run 13, fitness 2.523
+      FA: IFS(rg:value_traded > 0.975, 0.682, ADD(fa:cashflow_price, IFS(rg:value_traded > 0.765, 0.682, ADD(fa:cashflow_price, fa:earnings_change))))
+      TA: MUL(MAX(ta:size, MAX(ta:size, ta:volatility_60)), IFS(rg:value_traded > 0.783, 0.985, ta:size))
+      fusion: MIN(TA, MIN(TA, FA))
+
+D3: inputs most often used in the 100 final models: ta:volatility_60 (77), fa:book_price (66), ta:beta_252 (54), rg:value_traded (52), fa:earnings_change (43), ta:size (43), fa:accruals (39), rg:size (38)
+  three D3 models with the best training fitness:
+    test 2014, run 10, fitness 2.626
+      FA: ADD(IFS(rg:market_return < -0.103, MIN(MIN(fa:earnings_change, MIN(fa:op_profitability, IFS(rg:market_return < -0.103, fa:earnings_price, fa:cashflow_price))), fa:sales_price), fa:cashflow_price), fa:asset_growth)
+      TA: MAX(MIN(MAX(ta:size, ta:mom_12_1), 0.464), IFS(rg:size < -0.363, NEG(ta:beta_252), NEG(ta:mom_12_1)))
+      fusion: MIN(FA, MIN(FA, TA))
+    test 2014, run 13, fitness 2.595
+      FA: IFS(rg:size > 0.765, MAX(MAX(fa:op_profitability, ADD(fa:cashflow_price, fa:op_profitability)), MAX(fa:op_profitability, fa:earnings_change)), ADD(fa:cashflow_price, fa:op_profitability))
+      TA: MAX(MUL(MIN(ta:beta_252, ta:size), IFS(rg:market_volatility > -0.055, MUL(ta:volatility_60, -0.868), ta:volatility_60)), MUL(ta:volatility_60, ta:size))
+      fusion: MIN(MAX(TA, TA), FA)
+    test 2014, run 15, fitness 2.554
+      FA: ADD(ADD(-0.470, fa:cashflow_price), MIN(fa:earnings_change, fa:earnings_price))
+      TA: ADD(MIN(NEG(ta:beta_252), SUB(-0.087, ta:volatility_60)), IFS(rg:value_traded > 0.603, NEG(-0.901), MUL(ta:volatility_60, NEG(-0.150))))
+      fusion: MAX(TA, IFS(rg:market_drawdown > -0.087, FA, TA))
