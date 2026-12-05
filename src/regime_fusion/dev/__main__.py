@@ -7,7 +7,7 @@ import argparse
 import logging
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
-from regime_fusion.dev import control, crosssection, e8, e9, e23, longshort, replicate, report
+from regime_fusion.dev import control, crosssection, e8, e9, e10, e23, longshort, replicate, report
 
 log = logging.getLogger("regime_fusion.dev")
 
@@ -69,6 +69,16 @@ def main(argv: list[str] | None = None) -> int:
     sub = commands.add_parser("control-report", help="summarise the positive control and apply the plan's conditions")
     sub.add_argument("--selection", choices=control.SELECTIONS, default="fitness")
     sub.add_argument("--check", choices=control.CHECKS, default=None, help="report a check instead")
+    sub = commands.add_parser("e10", help="E10 S2: the scoring GP on real data (docs/E10_S2_PLAN.md)")
+    sub.add_argument("--universe", choices=["small"], required=True)
+    sub.add_argument("--rungs", nargs="+", default=list(e10.RUNGS), choices=list(e10.RUNGS))
+    sub.add_argument("--years", nargs="+", type=int, default=list(e10.TEST_YEARS), choices=list(e10.TEST_YEARS))
+    sub.add_argument("--runs", type=int, default=e10.RUNS)
+    sub.add_argument("--workers", type=int, default=3)
+    sub.add_argument("--shard", default=None, metavar="K/N",
+                     help="do only part K of N of the runs (for a job array: each run belongs to one part)")
+    sub = commands.add_parser("e10-report", help="E10 S2: books, table and the two marks from the stored models")
+    sub.add_argument("--universe", choices=["small"], required=True)
     sub = commands.add_parser("acttrade", help="replicate ActTrade's protocol on our data (tuning, then final runs)")
     sub.add_argument("--workers", type=int, default=4)
     commands.add_parser("acttrade-report", help="summarise the ActTrade replication")
@@ -129,6 +139,23 @@ def main(argv: list[str] | None = None) -> int:
                     log.info("%d/%d %s", i, len(todo), future.result())
                 except ValueError as problem:   # a strength that planting cannot reach in this sample: left out
                     log.warning("%d/%d %s left out: %s", i, len(todo), futures[future], problem)
+        return 0
+    if args.command == "e10-report":
+        e10.report(args.universe)
+        return 0
+    if args.command == "e10":
+        todo = e10.jobs(args.universe, args.rungs, args.years, args.runs)
+        if args.shard:
+            k, n = (int(x) for x in args.shard.split("/"))
+            if not 1 <= k <= n:
+                raise SystemExit("--shard K/N needs 1 <= K <= N")
+            todo = [job for job in todo if control.shard_of(job, n) == k]
+        log.info("E10: %d runs to do with %d workers", len(todo), args.workers)
+        if todo:
+            e9.context(args.universe)   # load once, before the workers fork
+        with ProcessPoolExecutor(args.workers) as pool:
+            for i, future in enumerate(as_completed([pool.submit(e10.run_job, j) for j in todo]), 1):
+                log.info("%d/%d %s", i, len(todo), future.result())
         return 0
     if args.command == "e9-report":
         e9.report(args.universe)
