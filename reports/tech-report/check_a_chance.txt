@@ -1,0 +1,13 @@
+check A records: 300
+runs by stocks: {50: 100, 300: 100, 700: 100}
+share found, by stocks:
+        found_P1  found_P2  found_P3  found_P4
+stocks                                        
+50          0.32      0.18      0.03      0.08
+300         0.26      0.14      0.09      0.14
+700         0.38      0.14      0.08      0.17
+share found, all:
+found_P1    0.3200
+found_P2    0.1533
+found_P3    0.0667
+found_P4    0.1300
